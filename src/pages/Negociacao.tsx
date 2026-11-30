@@ -450,6 +450,10 @@ export default function Negociacao() {
   const [pedeLucro, setPedeLucro] = useState<{ id: string; nome: string; modelo: string; cor: string; valor: number; aviso: string; etapa?: string } | null>(null)
   // venda com mais de 1 aparelho: pede o lucro de um por um
   const [filaLucro, setFilaLucro] = useState<{ id: string; nome: string; modelo: string; cor: string; valor: number; etapa: string }[]>([])
+  // venda com mais de 1 aparelho: uma tela só com o lucro de cada um
+  const [lucroVarios, setLucroVarios] = useState<{ nome: string; aviso: string; itens: { id: string; modelo: string; cor: string; valor: number; lucro: string }[] } | null>(null)
+  const [despesaVarios, setDespesaVarios] = useState('')
+  const [salvandoVarios, setSalvandoVarios] = useState(false)
   const [lucroTxt, setLucroTxt] = useState('')
   const [despesaTxt, setDespesaTxt] = useState('')
   const [salvandoLucroVenda, setSalvandoLucroVenda] = useState(false)
@@ -943,14 +947,45 @@ export default function Negociacao() {
     setSalvando(false)
     const salvos = (res.data || []) as { id: string; modelo: string; cor: string | null; valor_aparelho: number }[]
     if (status === 'Venda Fechada' && salvos.length) {
-      const fila = salvos.map((r, i) => ({ id: r.id, nome: form.nome, modelo: r.modelo, cor: r.cor || '', valor: Number(r.valor_aparelho), etapa: `Aparelho ${i + 1} de ${salvos.length}` }))
-      const [primeiro, ...resto] = fila
-      setFilaLucro(resto)
-      abrirPedeLucro(primeiro, resRetorno ? avisoRetorno(resRetorno) : '', undefined, primeiro.etapa)
+      setDespesaVarios('')
+      setLucroVarios({
+        nome: form.nome, aviso: resRetorno ? avisoRetorno(resRetorno).trim() : '',
+        itens: salvos.map(r => {
+          const sug = sugerirLucro(r.modelo, r.cor || '', Number(r.valor_aparelho))
+          return { id: r.id, modelo: r.modelo, cor: r.cor || '', valor: Number(r.valor_aparelho), lucro: sug != null ? String(sug) : '' }
+        }),
+      })
     } else {
       alert(`Negociação salva com ${itens.length} aparelhos!` + (resRetorno ? avisoRetorno(resRetorno) : ''))
     }
     limpar()
+  }
+
+  function sugerirLucro(modelo: string, cor: string, valor: number) {
+    const a = todosAparelhos.find(x => x.modelo === modelo)
+    if (!a || a.preco == null || a.custo == null) return null
+    const base = cor && a.precos_cor?.[cor] != null ? Number(a.precos_cor[cor]) : Number(a.preco)
+    return Math.round(Number(a.preco) - Number(a.custo) + (valor - base))
+  }
+
+  async function registrarLucroVarios() {
+    if (!lucroVarios) return
+    if (lucroVarios.itens.some(x => !x.lucro.trim())) { alert('Digite o lucro de todos os aparelhos ou toque em Depois'); return }
+    setSalvandoVarios(true)
+    const despesa = despesaVarios.trim() ? parseValor(despesaVarios) : 0
+    const parteDespesa = despesa / lucroVarios.itens.length
+    for (const x of lucroVarios.itens) {
+      const dados: Record<string, unknown> = { lucro: parseValor(x.lucro) - parteDespesa }
+      if (despesa > 0) {
+        const atual = clientes.find(c => c.id === x.id)?.observacoes || ''
+        dados.observacoes = (atual ? atual + '\n' : '') + `💸 Despesa da venda: ${fmt(despesa)} (dividida entre ${lucroVarios.itens.length} aparelhos)`
+      }
+      const { error } = await supabase.from('negociacoes').update(dados).eq('id', x.id)
+      if (error) { setSalvandoVarios(false); alert('Erro ao salvar o lucro: ' + error.message); return }
+    }
+    setSalvandoVarios(false)
+    setLucroVarios(null)
+    carregarClientes()
   }
 
   function proximoLucro() {
@@ -1569,6 +1604,56 @@ export default function Negociacao() {
           </div>
         </div>
       )}
+      {lucroVarios && (() => {
+        const soma = lucroVarios.itens.reduce((t, x) => t + (x.lucro.trim() ? parseValor(x.lucro) : 0), 0)
+        const desp = despesaVarios.trim() ? parseValor(despesaVarios) : 0
+        const totalVenda = lucroVarios.itens.reduce((t, x) => t + x.valor, 0)
+        return (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, overflowY: 'auto' }}>
+          <div style={{ width: '100%', maxWidth: 420, background: '#111', border: '1px solid #25D366', borderRadius: 20, padding: 20, textAlign: 'center', maxHeight: '94vh', overflowY: 'auto' }}>
+            <div style={{ fontSize: 34 }}>✅</div>
+            <p style={{ color: '#fff', fontSize: 20, fontWeight: 800, margin: '4px 0 2px' }}>Venda fechada!</p>
+            <p style={{ color: '#aaa', fontSize: 13, margin: '0 0 14px' }}>{lucroVarios.nome} · {lucroVarios.itens.length} aparelhos</p>
+            {lucroVarios.itens.map((x, i) => (
+              <div key={x.id} style={{ background: '#0b0b0b', border: '1px solid #222', borderRadius: 14, padding: 12, marginBottom: 10, textAlign: 'left' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+                  <b style={{ color: '#fff', fontSize: 14 }}>{x.modelo}{x.cor ? ' ' + x.cor : ''}</b>
+                  <span style={{ color: '#25D366', fontWeight: 800, fontSize: 13, whiteSpace: 'nowrap' }}>{fmt(x.valor)}</span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ color: '#aaa', fontSize: 13, flex: 1 }}>Lucro</span>
+                  <div style={{ display: 'flex', alignItems: 'center', background: '#000', border: '2px solid #ff6600', borderRadius: 10, padding: '6px 10px', width: 150 }}>
+                    <span style={{ color: '#888', marginRight: 6 }}>R$</span>
+                    <input inputMode="decimal" value={x.lucro} placeholder="0" autoFocus={i === 0}
+                      onChange={e => setLucroVarios(v => v && ({ ...v, itens: v.itens.map((y, k) => (k === i ? { ...y, lucro: e.target.value } : y)) }))}
+                      style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', outline: 'none', color: '#fff', fontSize: 18, fontWeight: 800, fontFamily: 'inherit' }} />
+                  </div>
+                </div>
+              </div>
+            ))}
+            <p style={{ color: '#777', fontSize: 11, margin: '0 0 12px', textAlign: 'left' }}>Já vem com o lucro da lista (venda − custo). Mude se deu desconto.</p>
+            <div style={{ background: '#0b0b0b', borderRadius: 12, padding: '10px 12px', display: 'flex', justifyContent: 'space-between', fontSize: 13, color: '#aaa', marginBottom: 12 }}>
+              <span>Valor total da venda</span><b style={{ color: '#25D366' }}>{fmt(totalVenda)}</b>
+            </div>
+            <p style={{ color: '#ccc', fontSize: 14, margin: '0 0 6px', textAlign: 'left' }}>Despesa da venda <span style={{ color: '#777', fontSize: 12 }}>(película, capa, frete...)</span></p>
+            <div style={{ display: 'flex', alignItems: 'center', background: '#000', border: '1px solid #ff4d4d', borderRadius: 12, padding: '8px 14px', marginBottom: 12 }}>
+              <span style={{ color: '#ff4d4d', fontSize: 16, marginRight: 6 }}>− R$</span>
+              <input inputMode="decimal" value={despesaVarios} onChange={e => setDespesaVarios(e.target.value)} placeholder="0"
+                style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', outline: 'none', color: '#ff4d4d', fontSize: 20, fontWeight: 800, fontFamily: 'inherit' }} />
+            </div>
+            <div style={{ background: '#0f2417', border: '1px solid #25D366', borderRadius: 12, padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <span style={{ color: '#ccc', fontSize: 14 }}>Lucro total</span>
+              <b style={{ color: '#25D366', fontSize: 24 }}>{fmt(soma - desp)}</b>
+            </div>
+            {lucroVarios.aviso && <p style={{ color: '#888', fontSize: 12, margin: '0 0 12px', whiteSpace: 'pre-line' }}>{lucroVarios.aviso}</p>}
+            <button type="button" onClick={registrarLucroVarios} disabled={salvandoVarios}
+              style={{ width: '100%', background: '#25D366', color: '#000', border: 'none', borderRadius: 12, padding: 13, fontSize: 16, fontWeight: 800, marginBottom: 8, cursor: 'pointer', fontFamily: 'inherit' }}>{salvandoVarios ? 'Salvando...' : 'Registrar lucro'}</button>
+            <button type="button" onClick={() => { setLucroVarios(null); carregarClientes() }}
+              style={{ width: '100%', background: 'none', color: '#888', border: '1px solid #333', borderRadius: 12, padding: 11, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' }}>Depois</button>
+          </div>
+        </div>
+        )
+      })()}
       <style>{`@keyframes mmDesce { from { transform: translate(-50%, -140%) } to { transform: translate(-50%, 0) } }`}</style>
       {avisoEntrada && (
         <div style={s.avisoEntrada}>
