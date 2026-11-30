@@ -454,3 +454,6 @@
 .bk .menu-veu { z-index: 58; }
 .bk .menu-lado { z-index: 59; }
 .bk .filtro { scroll-margin-top: 110px; }
+
+/* modelo na capinha aberta: só mostra, não é botão */
+.bk .gaveta .modelos .mod-fixo { padding: 9px 13px; border: 1px solid var(--linha); border-radius: 10px; font-size: 13px; font-weight: 700; color: var(--tinta); background: #fff; pointer-events: none; user-select: none; }

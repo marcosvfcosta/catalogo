@@ -271,7 +271,22 @@ export default function Black() {
     }
   }
 
-  function porNaSacola() { porNaSacolaCom(modeloEsc) }
+  // botão da capinha aberta: manda direto pro WhatsApp da loja com a foto (o WhatsApp mostra a foto pelo link)
+  function enviarParaLoja() {
+    const p = aberto
+    if (!p) return
+    const mods = modeloEsc ? [modeloEsc] : p.modelos.filter(m => !modelos.length || modelos.some(x => x.nome === m))
+    const foto = p.fotos[fotoAtual] || p.fotos[0] || ''
+    const linhas = [
+      'Olá! Vi essa no catálogo da Black e quero 😊',
+      '',
+      `*${p.nome}*`,
+      p.tipo === 'capa' && mods.length ? `📱 ${mods.join(' / ')}` : null,
+      `💰 ${reais(precoFinal(p))}`,
+      foto ? `\n${foto}` : null,
+    ].filter(x => x !== null)
+    zap(linhas.join('\n'))
+  }
   function porNaSacolaCom(modeloEscolhido: string) {
     const p = aberto
     if (!p) return
@@ -793,7 +808,7 @@ export default function Black() {
               ) : (
                 <>
                   <div className="modelos">
-                    {aberto.modelos.filter(m => !modelos.length || modelos.some(x => x.nome === m)).map(m => <button key={m} className={m === modeloEsc ? 'on' : ''} onClick={() => setModeloEsc(m)}>{m}</button>)}
+                    {(modeloEsc ? [modeloEsc] : aberto.modelos.filter(m => !modelos.length || modelos.some(x => x.nome === m))).map(m => <span key={m} className="mod-fixo">{m}</span>)}
                   </div>
                 </>
               )}
@@ -803,7 +818,7 @@ export default function Black() {
                   Experimentar no meu celular
                 </button>
               )}
-              <div className="acoes"><button className="btn-preto" onClick={porNaSacola}>Adicionar na sacola</button></div>
+              <div className="acoes"><button className="btn-preto" onClick={enviarParaLoja}>Enviar para a Loja</button></div>
             </div>
           </>
         )}
