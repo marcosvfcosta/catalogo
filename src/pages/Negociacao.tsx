@@ -447,7 +447,9 @@ export default function Negociacao() {
   const [linkCopiado, setLinkCopiado] = useState(false)
   const [painelLucro, setPainelLucro] = useState(false)
   // Tela que pergunta o lucro logo depois de fechar a venda
-  const [pedeLucro, setPedeLucro] = useState<{ id: string; nome: string; modelo: string; cor: string; valor: number; aviso: string } | null>(null)
+  const [pedeLucro, setPedeLucro] = useState<{ id: string; nome: string; modelo: string; cor: string; valor: number; aviso: string; etapa?: string } | null>(null)
+  // venda com mais de 1 aparelho: pede o lucro de um por um
+  const [filaLucro, setFilaLucro] = useState<{ id: string; nome: string; modelo: string; cor: string; valor: number; etapa: string }[]>([])
   const [lucroTxt, setLucroTxt] = useState('')
   const [despesaTxt, setDespesaTxt] = useState('')
   const [salvandoLucroVenda, setSalvandoLucroVenda] = useState(false)
@@ -857,7 +859,7 @@ export default function Negociacao() {
     if (!form.nome.trim()) e.nome = 'Nome do cliente obrigatório'
     if (!form.telefone.trim()) e.telefone = 'WhatsApp obrigatório'
     if (!form.vendedor.trim()) e.vendedor = 'Nome do vendedor obrigatório'
-    if (!valorAparelho) e.valor_aparelho = 'Valor obrigatório'
+    if (!valorAparelho && !extrasProposta.length) e.valor_aparelho = 'Valor obrigatório'
     if (!parcelaSelecionada) e.parcelas = 'Selecione o parcelamento'
     setErros(e)
     return Object.keys(e).length === 0
@@ -865,6 +867,7 @@ export default function Negociacao() {
 
   async function salvar(status: string) {
     if (!validar()) return
+    if (!editandoId && extrasProposta.length) return salvarVariosAparelhos(status)
     setSalvando(true)
     const dados = {
       nome: form.nome, telefone: form.telefone, instagram: form.instagram,
@@ -902,6 +905,59 @@ export default function Negociacao() {
       alert((editandoId ? 'Negociação atualizada!' : 'Negociação salva!') + (resRetorno ? avisoRetorno(resRetorno) : ''))
     }
     limpar()
+  }
+
+  // Venda/negociação com mais de 1 aparelho: salva uma linha por aparelho (entrada e total divididos pelo valor de cada um)
+  async function salvarVariosAparelhos(status: string) {
+    const itens = [...extrasProposta, ...(form.modelo.trim() && valorAparelho ? [{ modelo: form.modelo, cor: form.cor, valor: valorAparelho, foto: null }] : [])]
+    const soma = itens.reduce((t, x) => t + x.valor, 0)
+    if (!soma) { alert('Coloque o valor dos aparelhos'); return }
+    setSalvando(true)
+    const resumo = `🧾 Venda com ${itens.length} aparelhos: ${itens.map(x => x.modelo + (x.cor ? ' ' + x.cor : '')).join(' + ')} · Total ${fmt(soma)}`
+    const obs = [form.observacoes.trim(), resumo].filter(Boolean).join('\n')
+    const linhas = itens.map(x => {
+      const parte = x.valor / soma
+      const entrada = valorEntrada * parte
+      const financiar = Math.max(0, x.valor - entrada)
+      const comTaxa = parcelaSelecionada ? financiar / (1 - taxaAtual.taxa / 100) : financiar
+      return {
+        nome: form.nome, telefone: form.telefone, instagram: form.instagram,
+        modelo: x.modelo, cor: x.cor,
+        valor_aparelho: x.valor, valor_entrada: Math.round(entrada * 100) / 100,
+        parcelas: parcelaSelecionada, taxa: taxaAtual.taxa, forma_pagamento: taxaAtual.label,
+        valor_parcela: !parcelaSelecionada ? 0 : parcelaSelecionada === 1 ? comTaxa : comTaxa / parcelaSelecionada,
+        valor_total: comTaxa + entrada,
+        observacoes: obs, vendedor: form.vendedor.trim(), status,
+      }
+    })
+    const res = await supabase.from('negociacoes').insert(linhas).select('id, modelo, cor, valor_aparelho')
+    if (res.error) { setSalvando(false); alert('Erro: ' + JSON.stringify(res.error)); return }
+    if (entradaVinculada) {
+      await supabase.from('entradas').update({ status: 'Usada' }).eq('id', entradaVinculada.id)
+      carregarEntradas()
+    }
+    let resRetorno = ''
+    if (status === 'Venda Fechada') {
+      for (const x of itens) resRetorno = (await enviarParaRetornos({ nome: form.nome, telefone: form.telefone, modelo: x.modelo, cor: x.cor })) || resRetorno
+    }
+    setSalvando(false)
+    const salvos = (res.data || []) as { id: string; modelo: string; cor: string | null; valor_aparelho: number }[]
+    if (status === 'Venda Fechada' && salvos.length) {
+      const fila = salvos.map((r, i) => ({ id: r.id, nome: form.nome, modelo: r.modelo, cor: r.cor || '', valor: Number(r.valor_aparelho), etapa: `Aparelho ${i + 1} de ${salvos.length}` }))
+      const [primeiro, ...resto] = fila
+      setFilaLucro(resto)
+      abrirPedeLucro(primeiro, resRetorno ? avisoRetorno(resRetorno) : '', undefined, primeiro.etapa)
+    } else {
+      alert(`Negociação salva com ${itens.length} aparelhos!` + (resRetorno ? avisoRetorno(resRetorno) : ''))
+    }
+    limpar()
+  }
+
+  function proximoLucro() {
+    if (!filaLucro.length) { setPedeLucro(null); carregarClientes(); return }
+    const [prox, ...resto] = filaLucro
+    setFilaLucro(resto)
+    abrirPedeLucro(prox, '', undefined, prox.etapa)
   }
 
   function limpar() {
@@ -986,7 +1042,7 @@ export default function Negociacao() {
   }
 
   // Lucro sugerido = lucro da lista (venda − custo) ajustado pelo desconto/acréscimo dado
-  function abrirPedeLucro(v: { id: string; nome: string; modelo: string; cor: string; valor: number }, aviso: string, ap?: Aparelho) {
+  function abrirPedeLucro(v: { id: string; nome: string; modelo: string; cor: string; valor: number }, aviso: string, ap?: Aparelho, etapa?: string) {
     const a = ap || todosAparelhos.find(x => x.modelo === v.modelo)
     let sugestao: number | null = null
     if (a && a.preco != null && a.custo != null) {
@@ -995,7 +1051,7 @@ export default function Negociacao() {
     }
     setLucroTxt(sugestao != null ? String(sugestao) : '')
     setDespesaTxt('')
-    setPedeLucro({ ...v, aviso: aviso.trim() })
+    setPedeLucro({ id: v.id, nome: v.nome, modelo: v.modelo, cor: v.cor, valor: v.valor, aviso: aviso.trim(), etapa })
   }
 
   async function registrarLucroVenda() {
@@ -1012,8 +1068,7 @@ export default function Negociacao() {
     const { error } = await supabase.from('negociacoes').update(dados).eq('id', pedeLucro.id)
     setSalvandoLucroVenda(false)
     if (error) { alert('Erro ao salvar o lucro: ' + error.message); return }
-    setPedeLucro(null)
-    carregarClientes()
+    proximoLucro()
   }
 
   // Mesma leitura da caixinha, direto na negociação aberta (salva na hora)
@@ -1484,6 +1539,7 @@ export default function Negociacao() {
           <div style={{ width: '100%', maxWidth: 360, background: '#111', border: '1px solid #25D366', borderRadius: 20, padding: 20, textAlign: 'center' }}>
             <div style={{ fontSize: 34 }}>✅</div>
             <p style={{ color: '#fff', fontSize: 20, fontWeight: 800, margin: '4px 0 2px' }}>Venda fechada!</p>
+            {pedeLucro.etapa && <p style={{ color: '#ff8a3d', fontSize: 13, fontWeight: 800, margin: '0 0 2px' }}>{pedeLucro.etapa}</p>}
             <p style={{ color: '#aaa', fontSize: 13, margin: '0 0 14px' }}>{pedeLucro.nome} · {pedeLucro.modelo}{pedeLucro.cor ? ' ' + pedeLucro.cor : ''}</p>
             <div style={{ background: '#0b0b0b', borderRadius: 12, padding: '10px 12px', display: 'flex', justifyContent: 'space-between', fontSize: 13, color: '#aaa', marginBottom: 12 }}>
               <span>Valor de venda</span><b style={{ color: '#25D366' }}>{fmt(pedeLucro.valor)}</b>
@@ -1508,7 +1564,7 @@ export default function Negociacao() {
             {pedeLucro.aviso && <p style={{ color: '#888', fontSize: 12, margin: '0 0 12px', whiteSpace: 'pre-line' }}>{pedeLucro.aviso}</p>}
             <button type="button" onClick={registrarLucroVenda} disabled={salvandoLucroVenda}
               style={{ width: '100%', background: '#25D366', color: '#000', border: 'none', borderRadius: 12, padding: 13, fontSize: 16, fontWeight: 800, marginBottom: 8, cursor: 'pointer', fontFamily: 'inherit' }}>{salvandoLucroVenda ? 'Salvando...' : 'Registrar lucro'}</button>
-            <button type="button" onClick={() => { setPedeLucro(null); carregarClientes() }}
+            <button type="button" onClick={proximoLucro}
               style={{ width: '100%', background: 'none', color: '#888', border: '1px solid #333', borderRadius: 12, padding: 11, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' }}>Depois</button>
           </div>
         </div>
@@ -1855,7 +1911,7 @@ export default function Negociacao() {
               </div>
               <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end' }}>
                 <button style={s.btnPendente} onClick={() => salvar('Venda Pendente')} disabled={salvando}>{salvando ? '...' : 'Em Negociação'}</button>
-                <button style={s.btnFechar} onClick={() => salvar('Venda Fechada')} disabled={salvando}>{salvando ? '...' : editandoId ? 'Salvar Alteração' : 'Fechar Venda'}</button>
+                <button style={s.btnFechar} onClick={() => salvar('Venda Fechada')} disabled={salvando}>{salvando ? '...' : editandoId ? 'Salvar Alteração' : extrasProposta.length ? `Fechar Venda (${extrasProposta.length + (form.modelo.trim() && valorAparelho ? 1 : 0)} aparelhos)` : 'Fechar Venda'}</button>
               </div>
             </div>
           </div>
