@@ -516,11 +516,21 @@ export default function Black() {
     })
     setClipeAtivo(melhor)
   }
+  // vídeos só baixam/tocam quando a parte dos vídeos aparece na tela (economiza internet e o limite do Supabase)
+  const [videosNaTela, setVideosNaTela] = useState(false)
+  const secaoVideos = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    const el = secaoVideos.current
+    if (!el || typeof IntersectionObserver === 'undefined') { setVideosNaTela(true); return }
+    const ob = new IntersectionObserver(([e]) => setVideosNaTela(e.isIntersecting), { rootMargin: '150px 0px' })
+    ob.observe(el)
+    return () => ob.disconnect()
+  }, [listaVideos.length])
   useEffect(() => {
     raiz.current?.querySelectorAll<HTMLVideoElement>('.trilho-video video').forEach((v, i) => {
-      if (i === clipeAtivo) v.play().catch(() => {}); else v.pause()
+      if (i === clipeAtivo && videosNaTela && story === null) v.play().catch(() => {}); else v.pause()
     })
-  }, [clipeAtivo, listaVideos.length])
+  }, [clipeAtivo, listaVideos.length, videosNaTela, story])
 
   // ── pedaços da tela ──
   // capinha ainda sem preço aparece com "Consulte"
@@ -631,7 +641,7 @@ export default function Black() {
 
       <div className="divisoria" />
       {cfg.secoes.videos.ativo && listaVideos.length > 0 && (
-        <section className="videos">
+        <section className="videos" ref={secaoVideos}>
           <h2>{cfg.secoes.videos.titulo}</h2>
           {cfg.secoes.videos.texto && <p>{cfg.secoes.videos.texto}</p>}
           <div className="trilho-video sem-barra" onScroll={aoRolarVideos}>
@@ -639,7 +649,7 @@ export default function Black() {
               const p = v.produto_id ? porId.get(v.produto_id) : undefined
               return (
                 <button key={v.id} className={`clipe ${i === clipeAtivo ? 'ativo' : ''}`} style={{ background: fundosClipe[i % fundosClipe.length] }} onClick={() => setStory(i)}>
-                  <video ref={mutarVideo} src={v.video_url + '#t=0.1'} poster={v.capa_url || undefined} muted loop playsInline preload="auto" />
+                  <video ref={mutarVideo} src={i === clipeAtivo && videosNaTela ? v.video_url + '#t=0.1' : (v.capa_url ? undefined : v.video_url + '#t=0.1')} poster={v.capa_url || undefined} muted loop playsInline preload={i === clipeAtivo && videosNaTela ? 'auto' : v.capa_url ? 'none' : 'metadata'} />
                   <span className="play"><svg width="12" height="12" viewBox="0 0 24 24" fill="#fff"><path d="M7 4l14 8-14 8z" /></svg></span>
                   {tipoDe(v.id) ? (() => {
                     const t = tipoDe(v.id)!
