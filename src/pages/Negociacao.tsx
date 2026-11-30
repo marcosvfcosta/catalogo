@@ -1788,8 +1788,25 @@ export default function Negociacao() {
                   <label style={s.label}>Entrada{entradaVinculada ? ' (aparelho do cliente)' : ''}</label>
                   <div style={{ ...s.inputPrefix, borderColor: entradaVinculada ? '#ff6600' : '#2a2a2a' }}><span style={s.prefix}>R$</span><input style={{ ...s.input, borderRadius: '0 10px 10px 0' }} value={form.valor_entrada} onChange={e => setForm({ ...form, valor_entrada: e.target.value })} placeholder="0,00" /></div>
                 </div>
-                <div style={s.resumoBox}><p style={s.resumoLabel}>A Financiar</p><p style={s.resumoValor}>{fmt(valorFinanciar)}</p></div>
+                <div style={s.resumoBox}><p style={s.resumoLabel}>A Financiar</p><p style={s.resumoValor}>{fmt(financiarProposta)}</p></div>
               </div>
+              {extrasProposta.length > 0 && (
+                <div style={{ marginTop: 12, background: '#0f2417', border: '1px solid #25D366', borderRadius: 12, padding: '10px 14px' }}>
+                  {extrasProposta.map((x, i) => (
+                    <div key={i} style={{ display: 'flex', justifyContent: 'space-between', color: '#ccc', fontSize: 14, padding: '3px 0' }}>
+                      <span>+ {x.modelo}{x.cor ? ' ' + x.cor : ''}</span><b style={{ color: '#fff' }}>{fmt(x.valor)}</b>
+                    </div>
+                  ))}
+                  {valorAparelho > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', color: '#ccc', fontSize: 14, padding: '3px 0' }}>
+                      <span>+ {form.modelo || 'Aparelho acima'}{form.cor ? ' ' + form.cor : ''}</span><b style={{ color: '#fff' }}>{fmt(valorAparelho)}</b>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed #2f5a3c', marginTop: 6, paddingTop: 8, color: '#fff' }}>
+                    <span>Total dos aparelhos</span><b style={{ color: '#25D366', fontSize: 18 }}>{fmt(totalProposta)}</b>
+                  </div>
+                </div>
+              )}
               <div style={{ marginTop: 16 }}>
                 <label style={s.label}>🔍 Buscar na tabela de troca</label>
                 <input style={s.input} value={buscaTroca} onChange={e => setBuscaTroca(e.target.value)} placeholder="Modelo do aparelho do cliente — ex: 15 pro" />
@@ -1815,7 +1832,7 @@ export default function Negociacao() {
               <h3 style={s.sectionTitle}>Parcelamento {erros.parcelas && <span style={{ color: '#ff4444', fontSize: 13, fontWeight: 400, marginLeft: 8 }}>{erros.parcelas}</span>}</h3>
               <div style={s.parcelasGrid}>
                 {TAXAS.map(t => {
-                  const vC = valorFinanciar / (1 - t.taxa / 100)
+                  const vC = financiarProposta / (1 - t.taxa / 100)
                   const vP = t.parcelas === 1 ? vC : vC / t.parcelas
                   const ativo = opcaoPagamento === t.label
                   const semJuros = t.taxa === 0
