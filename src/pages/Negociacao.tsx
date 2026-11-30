@@ -1693,6 +1693,15 @@ export default function Negociacao() {
                   .sort((a, b) => marcaDoAparelho(a).localeCompare(marcaDoAparelho(b), 'pt-BR') || a.modelo.localeCompare(b.modelo, 'pt-BR', { numeric: true }))
                 // O escolhido aparece sempre (ex: ao editar uma negociação)
                 if (aparelhoSelecionado && !lista.some(a => a.id === aparelhoSelecionado.id)) lista = [aparelhoSelecionado, ...lista]
+                // os outros aparelhos já escolhidos (venda com mais de 1) também aparecem marcados
+                const extrasAps = extrasProposta.map(x => todosAparelhos.find(a => a.modelo === x.modelo)).filter((a): a is Aparelho => !!a)
+                for (const ea of extrasAps) if (!lista.some(a => a.id === ea.id)) lista = [ea, ...lista]
+                // tocar em outro modelo com um já escolhido: os dois ficam (soma em Valores)
+                const somarAparelho = (a: Aparelho) => {
+                  if (aparelhoSelecionado && form.modelo.trim() && valorAparelho && aparelhoSelecionado.id !== a.id)
+                    setExtrasProposta(l => [...l, { modelo: form.modelo, cor: form.cor, valor: valorAparelho, foto: urlFotoProposta }])
+                  selecionarAparelho(a, corMaisBarata(a)); setAbertoNeg(a.id)
+                }
                 // Tocar no modelo já escolhe (cor mais barata) e preenche o valor; a seta ▴ só minimiza
                 const corMaisBarata = (a: Aparelho) => a.cores.filter(c => a.precos_cor?.[c] != null)
                   .sort((x, y) => Number(a.precos_cor![x]) - Number(a.precos_cor![y]))[0] || a.cores[0] || ''
@@ -1743,7 +1752,7 @@ export default function Negociacao() {
                               }
                               for (const l of linhas) l.sort((x, y) => (memoriaDe(x.modelo)?.valor || 0) - (memoriaDe(y.modelo)?.valor || 0))
                               return linhas.map(l => {
-                                const escolhido = l.find(x => x.id === aparelhoSelecionado?.id)
+                                const escolhido = l.find(x => x.id === aparelhoSelecionado?.id) || l.find(x => extrasProposta.some(e => e.modelo === x.modelo))
                                 const comPreco = l.filter(x => x.preco != null)
                                 return escolhido || (comPreco.length ? comPreco.reduce((x, y) => Number(y.preco) < Number(x.preco) ? y : x) : l[0])
                               }).map((a, k, todos) => {
@@ -1758,8 +1767,17 @@ export default function Negociacao() {
                                     memorias={memorias} onEscolherMemoria={escolherMem}
                                     sanfona={{ aberto: abertoNeg === a.id, alternar: () => abertoNeg === a.id ? setAbertoNeg(null) : desmarcarAparelho(), ultimo }}
                                     onEscolherCor={escolherCorNegociacao} />
-                                : <CartaoAparelho key={a.id} ap={a} custoEscondido memorias={memorias}
-                                    sanfona={{ aberto: false, alternar: () => { selecionarAparelho(a, corMaisBarata(a)); setAbertoNeg(a.id) }, ultimo }} />
+                                : (() => {
+                                    const iExtra = extrasProposta.findIndex(e => e.modelo === a.modelo)
+                                    if (iExtra >= 0) {
+                                      const ex = extrasProposta[iExtra]
+                                      // já escolhido antes: aparece marcado; tocar tira da venda
+                                      return <CartaoAparelho key={a.id} ap={a} custoEscondido selecionado corEscolhida={ex.cor || undefined}
+                                        sanfona={{ aberto: false, alternar: () => setExtrasProposta(l => l.filter((_, k2) => k2 !== iExtra)), ultimo }} />
+                                    }
+                                    return <CartaoAparelho key={a.id} ap={a} custoEscondido memorias={memorias}
+                                      sanfona={{ aberto: false, alternar: () => somarAparelho(a), ultimo }} />
+                                  })()
                               })
                             })()}
                           </div>
@@ -1780,7 +1798,7 @@ export default function Negociacao() {
               <h3 style={s.sectionTitle}>Valores</h3>
               <div style={s.formGrid3}>
                 <div>
-                  <label style={s.label}>Valor do Aparelho *</label>
+                  <label style={s.label}>{extrasProposta.length && form.modelo ? `Valor do ${form.modelo}` : 'Valor do Aparelho *'}</label>
                   <div style={s.inputPrefix}><span style={s.prefix}>R$</span><input style={{ ...s.input, borderRadius: '0 10px 10px 0', borderColor: erros.valor_aparelho ? '#ff4444' : '#2a2a2a' }} value={form.valor_aparelho} onChange={e => { setForm({ ...form, valor_aparelho: e.target.value }); setErros({...erros, valor_aparelho: ''}) }} placeholder="0,00" /></div>
                   {erros.valor_aparelho && <p style={s.erro}>{erros.valor_aparelho}</p>}
                 </div>
@@ -1790,23 +1808,43 @@ export default function Negociacao() {
                 </div>
                 <div style={s.resumoBox}><p style={s.resumoLabel}>A Financiar</p><p style={s.resumoValor}>{fmt(financiarProposta)}</p></div>
               </div>
-              {extrasProposta.length > 0 && (
-                <div style={{ marginTop: 12, background: '#0f2417', border: '1px solid #25D366', borderRadius: 12, padding: '10px 14px' }}>
-                  {extrasProposta.map((x, i) => (
-                    <div key={i} style={{ display: 'flex', justifyContent: 'space-between', color: '#ccc', fontSize: 14, padding: '3px 0' }}>
-                      <span>+ {x.modelo}{x.cor ? ' ' + x.cor : ''}</span><b style={{ color: '#fff' }}>{fmt(x.valor)}</b>
-                    </div>
-                  ))}
-                  {valorAparelho > 0 && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', color: '#ccc', fontSize: 14, padding: '3px 0' }}>
-                      <span>+ {form.modelo || 'Aparelho acima'}{form.cor ? ' ' + form.cor : ''}</span><b style={{ color: '#fff' }}>{fmt(valorAparelho)}</b>
-                    </div>
-                  )}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed #2f5a3c', marginTop: 6, paddingTop: 8, color: '#fff' }}>
-                    <span>Total dos aparelhos</span><b style={{ color: '#25D366', fontSize: 18 }}>{fmt(totalProposta)}</b>
+              {(extrasProposta.length > 0 || (form.modelo.trim() && valorAparelho > 0)) && (() => {
+                const campoValor = { width: 96, background: 'transparent', border: '1px solid #2a2a2a', borderRadius: 8, padding: '5px 8px', color: '#fff', fontWeight: 800, fontSize: 14, textAlign: 'right' as const, fontFamily: 'inherit' }
+                const botaoX = { width: 30, height: 30, borderRadius: '50%', border: 'none', background: '#3a1512', color: '#ff6b57', fontSize: 15, fontWeight: 800, cursor: 'pointer', flexShrink: 0 }
+                const qtd = extrasProposta.length + (form.modelo.trim() && valorAparelho > 0 ? 1 : 0)
+                return (
+                  <div style={{ marginTop: 14, border: '1.5px solid #25D366', borderRadius: 14, padding: '6px 12px' }}>
+                    <p style={{ color: '#25D366', fontSize: 12, fontWeight: 800, letterSpacing: 0.5, margin: '6px 2px' }}>APARELHOS ESCOLHIDOS ({qtd})</p>
+                    {extrasProposta.map((x, i) => (
+                      <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 2px', borderTop: '1px solid #222' }}>
+                        <div style={{ flex: 1, minWidth: 0 }}><p style={{ margin: 0, color: '#fff', fontWeight: 700, fontSize: 14 }}>{x.modelo}</p>{x.cor && <p style={{ margin: 0, color: '#888', fontSize: 12 }}>{x.cor}</p>}</div>
+                        <input inputMode="decimal" style={campoValor} defaultValue={String(x.valor).replace('.', ',')} key={x.modelo + x.valor}
+                          onBlur={e => { const v = parseValor(e.target.value); setExtrasProposta(l => l.map((y, k) => (k === i ? { ...y, valor: v } : y))) }} />
+                        <button type="button" aria-label="Apagar" style={botaoX} onClick={() => setExtrasProposta(l => l.filter((_, k) => k !== i))}>✕</button>
+                      </div>
+                    ))}
+                    {form.modelo.trim() && valorAparelho > 0 && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 2px', borderTop: '1px solid #222' }}>
+                        <div style={{ flex: 1, minWidth: 0 }}><p style={{ margin: 0, color: '#fff', fontWeight: 700, fontSize: 14 }}>{form.modelo}</p>{form.cor && <p style={{ margin: 0, color: '#888', fontSize: 12 }}>{form.cor}</p>}</div>
+                        <b style={{ color: '#fff', fontSize: 14 }}>{fmt(valorAparelho)}</b>
+                        <button type="button" aria-label="Apagar" style={botaoX} onClick={() => {
+                          // tira o de cima; se tiver outro escolhido, ele passa a ser o principal
+                          if (extrasProposta.length) {
+                            const ult = extrasProposta[extrasProposta.length - 1]
+                            setExtrasProposta(l => l.slice(0, -1))
+                            setForm({ ...form, modelo: ult.modelo, cor: ult.cor, valor_aparelho: String(ult.valor).replace('.', ',') })
+                          } else desmarcarAparelho()
+                        }}>✕</button>
+                      </div>
+                    )}
+                    {qtd > 1 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1.5px dashed #2f5a3c', padding: '10px 2px 6px', color: '#fff' }}>
+                        <span style={{ fontWeight: 700 }}>Total</span><b style={{ color: '#25D366', fontSize: 20 }}>{fmt(totalProposta)}</b>
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
+                )
+              })()}
               <div style={{ marginTop: 16 }}>
                 <label style={s.label}>🔍 Buscar na tabela de troca</label>
                 <input style={s.input} value={buscaTroca} onChange={e => setBuscaTroca(e.target.value)} placeholder="Modelo do aparelho do cliente — ex: 15 pro" />
