@@ -2118,7 +2118,7 @@ export default function Admin() {
         </div>
       )}
 
-      {aba === 'pedido' && <PedidosAdmin />}
+      {aba === 'pedido' && <PedidosAdmin onSair={() => setAba('cadastrar')} />}
 
       {aba === 'capas' && (
         <PainelBlack

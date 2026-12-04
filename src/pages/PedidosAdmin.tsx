@@ -26,7 +26,7 @@ function compararMarcas(a: string, b: string) {
   return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b, 'pt-BR')
 }
 
-export default function PedidosAdmin() {
+export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
   const [tela, setTela] = useState<'inicio' | Categoria | 'pedidos'>('inicio')
   const [marca, setMarca] = useState('')
   const [modelo, setModelo] = useState<Produto | null>(null)
@@ -59,16 +59,19 @@ export default function PedidosAdmin() {
   function voltar() {
     if (modelo) setModelo(null)
     else if (marca) setMarca('')
-    else setTela('inicio')
+    else if (tela !== 'inicio') setTela('inicio')
+    else onSair()
   }
 
   const titulo = modelo ? modelo.modelo : marca ? `${tela} · ${marca}` : tela === 'inicio' ? 'Pedido' : tela === 'pedidos' ? 'Pedidos' : tela
 
   return (
-    <div style={{ maxWidth: 700, margin: '0 auto', padding: '18px 16px 60px' }}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1000, overflowY: 'auto', background: '#0a0a0a', color: '#fff' }}>
+    <div style={{ maxWidth: 700, margin: '0 auto', padding: 'calc(16px + env(safe-area-inset-top)) 16px 60px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18 }}>
-        {tela !== 'inicio' && <button type="button" onClick={voltar} style={btnVoltar}>‹</button>}
-        <h2 style={{ color: '#ff6600', fontSize: 24, fontWeight: 900, margin: 0, flex: 1, textAlign: tela === 'inicio' ? 'center' : 'left' }}>{titulo}</h2>
+        <button type="button" onClick={voltar} style={btnVoltar} aria-label="Voltar">‹</button>
+        <h2 style={{ color: '#ff6600', fontSize: 24, fontWeight: 900, margin: 0, flex: 1 }}>{titulo}</h2>
+        {tela !== 'inicio' && <button type="button" onClick={onSair} style={{ ...btnVoltar, width: 'auto', borderRadius: 20, padding: '0 14px', fontSize: 14 }}>Fechar</button>}
       </div>
 
       {carregando && <p style={{ color: '#888', textAlign: 'center' }}>Carregando...</p>}
@@ -142,6 +145,7 @@ export default function PedidosAdmin() {
           ))}
         </div>
       )}
+    </div>
     </div>
   )
 }
