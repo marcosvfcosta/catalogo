@@ -9,6 +9,7 @@ import PainelBlack from './PainelBlack'
 import CartaoAparelho, { marcaDoAparelho, precosComFornecedor, listaValida, CORES_BOLINHA, type DiaPreco } from '../components/CartaoAparelho'
 import AssistenteIA from './AssistenteIA'
 import VitrineAdmin from './VitrineAdmin'
+import PedidosAdmin from './PedidosAdmin'
 
 type Produto = {
   id: string
@@ -209,7 +210,7 @@ const CORES_HEX: Record<string, string> = {
 export default function Admin() {
   const navigate = useNavigate()
   const [produtos, setProdutos] = useState<Produto[]>([])
-  const [aba, setAba] = useState<'cadastrar' | 'lista' | 'capas' | 'aparelhos' | 'hero' | 'vitrine' | 'ia' | 'precos'>('cadastrar')
+  const [aba, setAba] = useState<'cadastrar' | 'lista' | 'capas' | 'aparelhos' | 'hero' | 'vitrine' | 'ia' | 'precos' | 'pedido'>('cadastrar')
   const [marcaPreco, setMarcaPreco] = useState('Todos')
   const [precoAberto, setPrecoAberto] = useState<string | null>(null)
   const [memAdmin, setMemAdmin] = useState<Record<string, string>>({}) // memória escolhida em cada modelo (Preços)
@@ -1626,6 +1627,7 @@ export default function Admin() {
       <div style={abasContainer}>
         <button style={aba === 'cadastrar' ? abaAtiva : abaInativa} onClick={() => setAba('cadastrar')}>+ Cadastrar</button>
         <button style={aba === 'capas' ? abaAtiva : abaInativa} onClick={() => setAba('capas')}>📱 Capas</button>
+        <button style={aba === 'pedido' ? abaAtiva : abaInativa} onClick={() => setAba('pedido')}>📦 Pedido</button>
         <button style={aba === 'precos' || aba === 'lista' ? abaAtiva : abaInativa} onClick={() => { setAba('precos'); carregarAparelhos() }}>💰 Preços</button>
         <button style={aba === 'ia' ? abaAtiva : abaInativa} onClick={() => setAba('ia')}>🤖 IA</button>
       </div>
@@ -2115,6 +2117,8 @@ export default function Admin() {
           )}
         </div>
       )}
+
+      {aba === 'pedido' && <PedidosAdmin />}
 
       {aba === 'capas' && (
         <PainelBlack
