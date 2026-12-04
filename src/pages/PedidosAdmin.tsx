@@ -2,59 +2,82 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../supabase'
 import { chaveModeloPeliculas, compararLancamentoPeliculas, compararMarcasPeliculas, marcaDaPelicula, tipoDaPelicula } from './pedidosRegras'
 
-// Aba "Pedido" do Admin: Películas (estoque e pedir), Capas e Pedidos (dados do sistema de estoque da loja)
+// Aba "Pedido" do Admin: Películas (estoque e pedir), Capas (por cor) e Pedidos (enviar, conferir chegada, especiais)
 type Categoria = 'Capas' | 'Películas'
 type Produto = { id: string; categoria: Categoria; marca: string; modelo: string; imagem_url: string | null; ativo: boolean }
 type Variacao = { id: string; produto_id: string; nome: string; publico: string; quantidade: number; quantidade_comprar: number; status_pedido: string; imagem_url: string | null }
-type Pedido = { id: string; categoria: string; marca: string | null; modelo: string | null; nome_produto: string | null; publico: string | null; tipo: string | null; descricao: string | null; quantidade: number; status: string; created_at: string }
+type Pedido = { id: string; categoria: string; marca: string | null; modelo: string | null; nome_produto: string | null; publico: string | null; tipo: string | null; descricao: string | null; quantidade: number; status: string; created_at: string; enviado_em: string | null }
+type Especial = { id: string; nome_cliente: string; telefone: string; modelo_aparelho: string; descricao: string; status: string; created_at: string }
 type LinhaTipo = { tipo: string; estoque: number; estoqueOriginal: number; pedir: number; ids: string[] }
+type ModeloLista = { chave: string; modelo: string; marca: string; produtos: Produto[] }
 
 const TIPOS_PELICULA = ['3D', '3D Privativa', '3D Fosca', '9D', '9D Fosca', '9D Privativa', '9D Fosca Privativa']
+const CORES_CAPA = [
+  { nome: 'Preto', fundo: '#000' },
+  { nome: 'Transparente', fundo: 'repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 14px 14px' },
+  { nome: 'Rosa', fundo: '#ff7eb6' },
+  { nome: 'Azul', fundo: '#2d7bff' },
+  { nome: 'Arco-íris', fundo: 'conic-gradient(red, orange, yellow, lime, cyan, blue, magenta, red)' },
+]
+const especialVazio = { nome_cliente: '', telefone: '', modelo_aparelho: '', descricao: '' }
+const chaveDe = (marca: string, modelo: string) => `${marca}:${chaveModeloPeliculas(modelo)}`
+const dataBR = (iso: string) => new Date(iso).toLocaleDateString('pt-BR')
+const msgErro = (e: unknown) => (e instanceof Error ? e.message : (e as { message?: string })?.message || JSON.stringify(e))
 
 export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
   const [tela, setTela] = useState<'inicio' | Categoria | 'pedidos'>('inicio')
   const [produtos, setProdutos] = useState<Produto[]>([])
   const [variacoes, setVariacoes] = useState<Variacao[]>([])
   const [pedidos, setPedidos] = useState<Pedido[]>([])
+  const [especiais, setEspeciais] = useState<Especial[]>([])
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
   // Películas
   const [marcaSel, setMarcaSel] = useState('')
-  const [aberto, setAberto] = useState('') // chave do modelo aberto
+  const [aberto, setAberto] = useState('')
   const [linhas, setLinhas] = useState<LinhaTipo[]>([])
   // Capas
-  const [modeloCapa, setModeloCapa] = useState<Produto | null>(null)
+  const [corSel, setCorSel] = useState('')
+  const [marcaCapa, setMarcaCapa] = useState('')
+  const [abertosCapa, setAbertosCapa] = useState<string[]>([])
+  const [rascunho, setRascunho] = useState<Record<string, { marca: string; modelo: string; qtd: number }>>({})
   // Pedidos
-  const [catPedido, setCatPedido] = useState<Categoria>('Películas')
+  const [catPedido, setCatPedido] = useState<Categoria | 'Especiais'>('Películas')
   const [tipoPedido, setTipoPedido] = useState('')
   const [marcados, setMarcados] = useState<string[]>([])
+  const [loteAberto, setLoteAberto] = useState('')
+  const [chegou, setChegou] = useState<string[]>([])
+  const [formEsp, setFormEsp] = useState<typeof especialVazio | null>(null)
 
   async function carregar() {
     setCarregando(true); setErro('')
-    const [p, v, pd] = await Promise.all([
+    const [p, v, pd, es] = await Promise.all([
       supabase.from('estoque_produtos').select('*'),
       supabase.from('estoque_variacoes').select('*'),
       supabase.from('pedidos_manuais').select('*').order('created_at', { ascending: false }),
+      supabase.from('pedidos_especiais').select('*').order('created_at', { ascending: false }),
     ])
-    if (p.error || v.error || pd.error) setErro((p.error || v.error || pd.error)!.message)
+    const e = p.error || v.error || pd.error || es.error
+    if (e) setErro(e.message)
     setProdutos((p.data || []) as Produto[])
     setVariacoes((v.data || []) as Variacao[])
     setPedidos((pd.data || []) as Pedido[])
+    setEspeciais((es.data || []) as Especial[])
     setCarregando(false)
   }
   useEffect(() => { carregar() }, [])
 
-  // ─── Películas: marcas e modelos (um por modelo, juntando cadastros repetidos) ───
+  // ─── Películas ───
   const peliculas = useMemo(() => produtos.filter(p => p.ativo !== false && p.categoria === 'Películas'), [produtos])
   const marcasPel = useMemo(() => [...new Set(peliculas.map(p => marcaDaPelicula(p as never)))].sort(compararMarcasPeliculas), [peliculas])
   const modelosPel = useMemo(() => {
     if (!marcaSel) return []
-    const porChave = new Map<string, { chave: string; modelo: string; marca: string; produtos: Produto[] }>()
+    const porChave = new Map<string, ModeloLista>()
     for (const p of peliculas) {
       const marca = marcaDaPelicula(p as never)
       if (marca !== marcaSel) continue
-      const chave = `${marca}:${chaveModeloPeliculas(p.modelo)}`
+      const chave = chaveDe(marca, p.modelo)
       const g = porChave.get(chave)
       if (g) g.produtos.push(p); else porChave.set(chave, { chave, modelo: p.modelo.trim(), marca, produtos: [p] })
     }
@@ -87,7 +110,6 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
       for (const l of linhas) {
         if (l.estoque === l.estoqueOriginal) continue
         if (l.ids.length) {
-          // o estoque do tipo fica na primeira variação; as repetidas vão a zero
           const [primeira, ...resto] = l.ids
           const r = await supabase.from('estoque_variacoes').update({ quantidade: l.estoque, updated_at: agora }).eq('id', primeira).select('id')
           if (r.error) throw r.error
@@ -98,7 +120,7 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
           if (r.error) throw r.error
         }
       }
-      const novos = linhas.filter(l => l.pedir > 0).map(l => ({ categoria: 'Películas', marca: produto.marca, modelo: produto.modelo, tipo: l.tipo, quantidade: l.pedir, status: 'pendente', nome_produto: null, publico: null, descricao: null }))
+      const novos = linhas.filter(l => l.pedir > 0).map(l => ({ categoria: 'Películas', marca: produto.marca, modelo: produto.modelo, tipo: l.tipo, quantidade: l.pedir, status: 'pendente' }))
       if (novos.length) {
         const r = await supabase.from('pedidos_manuais').insert(novos)
         if (r.error) throw r.error
@@ -106,18 +128,79 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
       setAberto('')
       await carregar()
     } catch (e) {
-      alert('Não salvou: ' + (e instanceof Error ? e.message : JSON.stringify(e)))
+      alert('Não salvou: ' + msgErro(e))
     } finally {
       setSalvando(false)
     }
   }
 
-  // ─── Capas (lista simples) ───
-  const capas = useMemo(() => produtos.filter(p => p.ativo !== false && p.categoria === 'Capas')
-    .map(p => ({ p, marca: marcaDaPelicula(p as never) }))
-    .sort((a, b) => compararMarcasPeliculas(a.marca, b.marca) || compararLancamentoPeliculas(a.marca, a.p.modelo, b.p.modelo)), [produtos])
+  // ─── Capas: modelos das capas cadastradas + modelos das películas separados ("A20/A30/A50" → A20, A30, A50) ───
+  const modelosCapa = useMemo(() => {
+    const porChave = new Map<string, { chave: string; marca: string; modelo: string }>()
+    const add = (marca: string, modelo: string, sobrescreve: boolean) => {
+      const nome = modelo.trim()
+      if (!nome) return
+      const chave = chaveDe(marca, nome)
+      if (!chaveModeloPeliculas(nome)) return
+      if (sobrescreve || !porChave.has(chave)) porChave.set(chave, { chave, marca, modelo: nome })
+    }
+    for (const p of produtos) {
+      if (p.ativo === false || p.categoria !== 'Películas') continue
+      const marca = marcaDaPelicula(p as never)
+      const partes = p.modelo.split('/').map(s => s.trim()).filter(Boolean)
+      const prefixo = /^iphone\s/i.test(partes[0] || '') ? 'iPhone ' : ''
+      for (const parte of partes) add(marca, prefixo && !/^iphone/i.test(parte) ? prefixo + parte : parte, false)
+    }
+    for (const p of produtos) if (p.ativo !== false && p.categoria === 'Capas') add(marcaDaPelicula(p as never), p.modelo, true)
+    return [...porChave.values()]
+  }, [produtos])
+  const marcasCapa = useMemo(() => [...new Set(modelosCapa.map(m => m.marca))].sort(compararMarcasPeliculas), [modelosCapa])
+  const listaCapa = useMemo(() => modelosCapa.filter(m => m.marca === marcaCapa).sort((a, b) => compararLancamentoPeliculas(a.marca, a.modelo, b.modelo)), [modelosCapa, marcaCapa])
+  const capasPendentes = pedidos.filter(p => p.categoria === 'Capas' && p.status === 'pendente')
 
-  // ─── Pedidos (igual ao sistema da loja) ───
+  function escolherCor(cor: string) {
+    setCorSel(cor); setAbertosCapa([])
+    const r: typeof rascunho = {}
+    for (const p of capasPendentes.filter(p => (p.tipo || '') === cor)) {
+      const marca = marcaDaPelicula({ marca: p.marca || '', modelo: p.modelo || '' } as never)
+      const chave = chaveDe(marca, p.modelo || '')
+      r[chave] = { marca: p.marca || marca, modelo: p.modelo || '', qtd: (r[chave]?.qtd || 0) + Number(p.quantidade || 0) }
+    }
+    setRascunho(r)
+  }
+  function mudarCapa(m: { chave: string; marca: string; modelo: string }, d: number) {
+    setRascunho(r => {
+      const qtd = Math.max(0, (r[m.chave]?.qtd || 0) + d)
+      const novo = { ...r }
+      if (qtd) novo[m.chave] = { marca: m.marca, modelo: m.modelo, qtd }; else delete novo[m.chave]
+      return novo
+    })
+  }
+  async function salvarCor() {
+    if (!corSel || salvando) return
+    setSalvando(true)
+    try {
+      const velhos = capasPendentes.filter(p => (p.tipo || '') === corSel).map(p => p.id)
+      if (velhos.length) {
+        const r = await supabase.from('pedidos_manuais').delete().in('id', velhos)
+        if (r.error) throw r.error
+      }
+      const novos = Object.values(rascunho).map(x => ({ categoria: 'Capas', marca: x.marca, modelo: x.modelo, tipo: corSel, quantidade: x.qtd, status: 'pendente' }))
+      if (novos.length) {
+        const r = await supabase.from('pedidos_manuais').insert(novos)
+        if (r.error) throw r.error
+      }
+      setCorSel(''); setMarcaCapa(''); setAbertosCapa([]); setRascunho({})
+      window.scrollTo(0, 0)
+      await carregar()
+    } catch (e) {
+      alert('Não salvou: ' + msgErro(e))
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  // ─── Pedidos: películas pendentes ───
   const pendentesVar = variacoes.filter(v => Number(v.quantidade_comprar) > 0 && v.status_pedido !== 'pedido_feito')
   const pendentesMan = pedidos.filter(m => m.status === 'pendente')
   const tiposPedido = [...new Set([
@@ -125,29 +208,94 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
     ...pendentesMan.filter(m => m.categoria === 'Películas' && m.tipo?.trim()).map(m => tipoDaPelicula(m.tipo || '')),
   ])].sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }))
   const tipoAtivo = tiposPedido.includes(tipoPedido) ? tipoPedido : (tiposPedido[0] || '')
-  const itensPedido = [
+  const itensPel = [
     ...pendentesVar.flatMap(v => {
       const p = produtos.find(x => x.id === v.produto_id)
-      if (!p || p.categoria !== catPedido) return []
-      if (p.categoria === 'Películas' && tipoDaPelicula(v.nome) !== tipoAtivo) return []
-      return [{ id: 'v-' + v.id, marca: p.marca, modelo: p.modelo, detalhe: p.categoria === 'Capas' ? [v.nome, v.publico].filter(Boolean).join(' — ') : '', quantidade: Number(v.quantidade_comprar || 0) }]
+      if (!p || p.categoria !== 'Películas' || tipoDaPelicula(v.nome) !== tipoAtivo) return []
+      return [{ id: 'v-' + v.id, marca: p.marca, modelo: p.modelo, tipo: tipoAtivo, quantidade: Number(v.quantidade_comprar || 0) }]
     }),
-    ...pendentesMan.filter(m => m.categoria === catPedido && (m.categoria !== 'Películas' || tipoDaPelicula(m.tipo || '') === tipoAtivo))
-      .map(m => ({ id: 'm-' + m.id, marca: m.marca || '', modelo: m.modelo || m.nome_produto || 'Item', detalhe: m.categoria === 'Capas' ? [m.publico, m.tipo].filter(Boolean).join(' — ') : '', quantidade: Number(m.quantidade || 0) })),
+    ...pendentesMan.filter(m => m.categoria === 'Películas' && tipoDaPelicula(m.tipo || '') === tipoAtivo)
+      .map(m => ({ id: 'm-' + m.id, marca: m.marca || '', modelo: m.modelo || m.nome_produto || 'Item', tipo: tipoAtivo, quantidade: Number(m.quantidade || 0) })),
   ].sort((a, b) => a.marca.localeCompare(b.marca, 'pt-BR') || a.modelo.localeCompare(b.modelo, 'pt-BR', { numeric: true }))
-  const idsLista = itensPedido.map(i => i.id)
+  const idsLista = itensPel.map(i => i.id)
   const todosMarcados = idsLista.length > 0 && idsLista.every(id => marcados.includes(id))
 
-  function enviarWhatsApp() {
-    if (!itensPedido.length) return
-    const titulo = catPedido === 'Películas' ? `PELÍCULAS ${tipoAtivo}` : 'CAPAS'
-    const linhasMsg = [`*PEDIDO DE ${titulo.toUpperCase()}*`]
-    let marca = ''
-    for (const item of itensPedido) {
-      if (item.marca !== marca) { marca = item.marca; if (marca) linhasMsg.push('', `*${marca}*`) }
-      linhasMsg.push(`• ${item.modelo}${item.detalhe ? ` — ${item.detalhe}` : ''} — ${item.quantidade} un.`)
+  // ─── Pedidos: capas pendentes agrupadas por modelo ───
+  const capasAgrupadas = useMemo(() => {
+    const g = new Map<string, { marca: string; modelo: string; cores: { cor: string; qtd: number }[] }>()
+    for (const p of capasPendentes) {
+      const marca = marcaDaPelicula({ marca: p.marca || '', modelo: p.modelo || '' } as never)
+      const chave = chaveDe(marca, p.modelo || p.nome_produto || '')
+      const item = g.get(chave) || { marca, modelo: p.modelo || p.nome_produto || 'Item', cores: [] }
+      const cor = p.tipo || 'Sem cor'
+      const ja = item.cores.find(c => c.cor === cor)
+      if (ja) ja.qtd += Number(p.quantidade || 0); else item.cores.push({ cor, qtd: Number(p.quantidade || 0) })
+      g.set(chave, item)
     }
-    window.open(`https://wa.me/?text=${encodeURIComponent(linhasMsg.join('\n'))}`, '_blank', 'noopener,noreferrer')
+    const ordemCor = (c: string) => { const i = CORES_CAPA.findIndex(x => x.nome === c); return i < 0 ? 99 : i }
+    return [...g.values()].map(x => ({ ...x, cores: x.cores.sort((a, b) => ordemCor(a.cor) - ordemCor(b.cor)) }))
+      .sort((a, b) => compararMarcasPeliculas(a.marca, b.marca) || compararLancamentoPeliculas(a.marca, a.modelo, b.modelo))
+  }, [capasPendentes])
+
+  // ─── Pedidos enviados (aguardando chegar), agrupados por data ───
+  const lotes = useMemo(() => {
+    const g = new Map<string, { chave: string; data: string; categoria: string; itens: Pedido[]; ordem: number }>()
+    for (const p of pedidos) {
+      if (p.status !== 'pedido_feito' || (p.categoria !== 'Películas' && p.categoria !== 'Capas')) continue
+      const quando = p.enviado_em || p.created_at
+      const data = dataBR(quando)
+      const chave = `${data}|${p.categoria}`
+      const l = g.get(chave) || { chave, data, categoria: p.categoria, itens: [], ordem: new Date(quando).getTime() }
+      l.itens.push(p)
+      l.ordem = Math.max(l.ordem, new Date(quando).getTime())
+      g.set(chave, l)
+    }
+    return [...g.values()].sort((a, b) => b.ordem - a.ordem).map(l => ({
+      ...l,
+      itens: l.itens.sort((a, b) => (a.marca || '').localeCompare(b.marca || '', 'pt-BR') || (a.tipo || '').localeCompare(b.tipo || '', 'pt-BR') || (a.modelo || '').localeCompare(b.modelo || '', 'pt-BR', { numeric: true })),
+    }))
+  }, [pedidos])
+
+  const especiaisPendentes = especiais.filter(e => e.status !== 'recebido')
+
+  async function marcarComoEnviado(itens: { id: string; marca: string; modelo: string; tipo: string; quantidade: number }[], categoria: Categoria) {
+    const agora = new Date().toISOString()
+    const vIds = itens.filter(i => i.id.startsWith('v-'))
+    const mIds = itens.filter(i => i.id.startsWith('m-')).map(i => i.id.slice(2))
+    try {
+      if (mIds.length) {
+        const r = await supabase.from('pedidos_manuais').update({ status: 'pedido_feito', enviado_em: agora }).in('id', mIds)
+        if (r.error) throw r.error
+      }
+      if (vIds.length) {
+        const r = await supabase.from('pedidos_manuais').insert(vIds.map(i => ({ categoria, marca: i.marca, modelo: i.modelo, tipo: i.tipo, quantidade: i.quantidade, status: 'pedido_feito', enviado_em: agora })))
+        if (r.error) throw r.error
+        await supabase.from('estoque_variacoes').update({ quantidade_comprar: 0, updated_at: agora }).in('id', vIds.map(i => i.id.slice(2)))
+      }
+    } catch (e) {
+      alert('O WhatsApp abriu, mas o pedido não foi marcado como enviado: ' + msgErro(e))
+    }
+    setMarcados([])
+    carregar()
+  }
+
+  function enviarPeliculas() {
+    if (!itensPel.length) return
+    const msg = [`*PEDIDO DE PELÍCULAS ${tipoAtivo.toUpperCase()}*`]
+    let marca = ''
+    for (const item of itensPel) {
+      if (item.marca !== marca) { marca = item.marca; if (marca) msg.push('', `*${marca}*`) }
+      msg.push(`• ${item.modelo} — ${item.quantidade} un.`)
+    }
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg.join('\n'))}`, '_blank', 'noopener,noreferrer')
+    marcarComoEnviado(itensPel, 'Películas')
+  }
+
+  function enviarCapas() {
+    if (!capasAgrupadas.length) return
+    const msg = capasAgrupadas.map(m => `*${m.modelo}*\n\n` + m.cores.map(c => `${c.cor} ${c.qtd}`).join('\n')).join('\n\n')
+    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer')
+    marcarComoEnviado(capasPendentes.map(p => ({ id: 'm-' + p.id, marca: p.marca || '', modelo: p.modelo || '', tipo: p.tipo || '', quantidade: p.quantidade })), 'Capas')
   }
 
   async function apagarMarcados() {
@@ -159,25 +307,127 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
     const mIds = sel.filter(i => i.startsWith('m-')).map(i => i.slice(2))
     if (vIds.length) await supabase.from('estoque_variacoes').update({ quantidade_comprar: 0, updated_at: new Date().toISOString() }).in('id', vIds)
     if (mIds.length) await supabase.from('pedidos_manuais').delete().in('id', mIds).eq('status', 'pendente')
-    setMarcados(m => m.filter(id => !sel.includes(id)))
+    setMarcados([])
     setSalvando(false)
     carregar()
   }
 
+  async function apagarCapas() {
+    if (!capasPendentes.length || !confirm('Apagar todo o pedido de capas que ainda não foi enviado?')) return
+    setSalvando(true)
+    await supabase.from('pedidos_manuais').delete().in('id', capasPendentes.map(p => p.id)).eq('status', 'pendente')
+    setSalvando(false)
+    carregar()
+  }
+
+  function abrirLote(chave: string) {
+    setLoteAberto(l => (l === chave ? '' : chave))
+    setChegou([])
+  }
+
+  // Marcadas = chegaram (saem do pedido; películas entram no estoque). Não marcadas voltam para "para pedir".
+  async function concluirLote(lote: { categoria: string; itens: Pedido[] }) {
+    const chegaram = lote.itens.filter(i => chegou.includes(i.id))
+    const faltaram = lote.itens.filter(i => !chegou.includes(i.id))
+    const aviso = `${chegaram.length} chegaram${lote.categoria === 'Películas' ? ' (entram no estoque)' : ''}.` + (faltaram.length ? `\n${faltaram.length} não chegaram e voltam para pedir de novo.` : '')
+    if (!confirm('Concluir pedido?\n\n' + aviso)) return
+    setSalvando(true)
+    try {
+      const agora = new Date().toISOString()
+      if (lote.categoria === 'Películas') {
+        const qtdAtual = new Map(variacoes.map(v => [v.id, Number(v.quantidade || 0)]))
+        const produtosLocais = [...produtos]
+        for (const item of chegaram) {
+          const marca = marcaDaPelicula({ marca: item.marca || '', modelo: item.modelo || '' } as never)
+          const chave = chaveDe(marca, item.modelo || '')
+          const tipo = tipoDaPelicula(item.tipo || '')
+          const doModelo = produtosLocais.filter(p => p.categoria === 'Películas' && chaveDe(marcaDaPelicula(p as never), p.modelo) === chave)
+          const ids = new Set(doModelo.map(p => p.id))
+          const vari = variacoes.find(v => ids.has(v.produto_id) && tipoDaPelicula(v.nome) === tipo)
+          if (vari) {
+            const nova = (qtdAtual.get(vari.id) || 0) + Number(item.quantidade || 0)
+            const r = await supabase.from('estoque_variacoes').update({ quantidade: nova, updated_at: agora }).eq('id', vari.id)
+            if (r.error) throw r.error
+            qtdAtual.set(vari.id, nova)
+          } else {
+            let produtoId = doModelo[0]?.id
+            if (!produtoId) {
+              const r = await supabase.from('estoque_produtos').insert({ categoria: 'Películas', marca: item.marca || marca, modelo: item.modelo || '', imagem_url: null, ativo: true }).select('*').single()
+              if (r.error) throw r.error
+              produtoId = r.data.id
+              produtosLocais.push(r.data as Produto)
+            }
+            const r = await supabase.from('estoque_variacoes').insert({ produto_id: produtoId, nome: item.tipo || tipo, publico: 'Unissex', quantidade: item.quantidade, quantidade_comprar: 0, status_pedido: 'pendente', imagem_url: null, updated_at: agora }).select('*').single()
+            if (r.error) throw r.error
+            variacoes.push(r.data as Variacao)
+            qtdAtual.set(r.data.id, Number(item.quantidade || 0))
+          }
+        }
+      }
+      if (chegaram.length) {
+        const r = await supabase.from('pedidos_manuais').update({ status: 'recebido' }).in('id', chegaram.map(i => i.id))
+        if (r.error) throw r.error
+      }
+      if (faltaram.length) {
+        const r = await supabase.from('pedidos_manuais').update({ status: 'pendente', enviado_em: null }).in('id', faltaram.map(i => i.id))
+        if (r.error) throw r.error
+      }
+      setLoteAberto(''); setChegou([])
+    } catch (e) {
+      alert('Não concluiu: ' + msgErro(e))
+    } finally {
+      setSalvando(false)
+      carregar()
+    }
+  }
+
+  // ─── Pedidos especiais ───
+  async function salvarEspecial() {
+    if (!formEsp || salvando) return
+    if (Object.values(formEsp).some(v => !v.trim())) { alert('Preencha todos os campos.'); return }
+    setSalvando(true)
+    const r = await supabase.from('pedidos_especiais').insert({ ...formEsp, status: 'pendente' }).select('id')
+    setSalvando(false)
+    if (r.error || !r.data?.length) { alert('Não salvou: ' + (r.error?.message || 'sem permissão')); return }
+    setFormEsp(null)
+    carregar()
+  }
+  async function mudarStatusEspecial(e: Especial) {
+    const status = e.status === 'recebido' ? 'pendente' : 'recebido'
+    setEspeciais(l => l.map(x => (x.id === e.id ? { ...x, status } : x)))
+    const r = await supabase.from('pedidos_especiais').update({ status }).eq('id', e.id).select('id')
+    if (r.error || !r.data?.length) { alert('Não mudou: ' + (r.error?.message || 'sem permissão')); carregar() }
+  }
+  async function apagarEspecial(e: Especial) {
+    if (!confirm(`Apagar o pedido de ${e.nome_cliente}?`)) return
+    const r = await supabase.from('pedidos_especiais').delete().eq('id', e.id).select('id')
+    if (r.error || !r.data?.length) alert('Não apagou: ' + (r.error?.message || 'sem permissão'))
+    carregar()
+  }
+
   function voltar() {
-    if (modeloCapa) setModeloCapa(null)
+    if (formEsp) setFormEsp(null)
+    else if (tela === 'Capas' && corSel) { setCorSel(''); setMarcaCapa(''); setRascunho({}) }
     else if (tela !== 'inicio') { setTela('inicio'); setAberto('') }
     else onSair()
   }
-  const titulo = modeloCapa ? modeloCapa.modelo : tela === 'inicio' ? 'Pedido' : tela === 'pedidos' ? 'Pedidos' : tela
+  const titulo = tela === 'inicio' ? 'Pedido' : tela === 'pedidos' ? 'Pedidos' : tela
+
+  const lembreteEspeciais = especiaisPendentes.length > 0 && (
+    <button type="button" onClick={() => setCatPedido('Especiais')} style={{ width: '100%', marginTop: 14, padding: '12px 14px', borderRadius: 14, border: '1px solid #7a2a2a', background: '#2a1214', color: '#ff9a9a', fontSize: 15, fontWeight: 800, fontFamily: 'inherit', cursor: 'pointer' }}>
+      ⚠️ Lembrete: tem pedido especial pendente em Pedidos especiais ›
+    </button>
+  )
+
+  const lotesDaCategoria = lotes.filter(l => l.categoria === catPedido)
 
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 1000, overflowY: 'auto', background: '#0a0a0a', color: '#fff' }}>
-    <div style={{ maxWidth: 640, margin: '0 auto', padding: 'calc(16px + env(safe-area-inset-top)) 14px 60px' }}>
+    <div style={{ maxWidth: 640, margin: '0 auto', padding: 'calc(16px + env(safe-area-inset-top)) 14px 120px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18 }}>
         <button type="button" onClick={voltar} style={btnVoltar} aria-label="Voltar">‹</button>
-        <h2 style={{ color: '#ff6600', fontSize: 24, fontWeight: 900, margin: 0, flex: 1 }}>{titulo}</h2>
-        {tela !== 'inicio' && <button type="button" onClick={onSair} style={{ ...btnVoltar, width: 'auto', borderRadius: 20, padding: '0 14px', fontSize: 14 }}>Fechar</button>}
+        <h2 style={{ color: '#ff6600', fontSize: 24, fontWeight: 900, margin: 0, flex: 1, textAlign: 'center' }}>{titulo}</h2>
+        {tela !== 'inicio' ? <button type="button" onClick={onSair} style={{ ...btnVoltar, width: 'auto', borderRadius: 20, padding: '0 14px', fontSize: 14 }}>Fechar</button> : <span style={{ width: 40 }} />}
       </div>
 
       {carregando && <p style={{ color: '#888', textAlign: 'center' }}>Carregando...</p>}
@@ -186,7 +436,7 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
       {!carregando && tela === 'inicio' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {([['Películas', '🛡️', 'Películas'], ['Capas', '📱', 'Capas'], ['pedidos', '📦', 'Pedidos']] as const).map(([v, ic, t]) => (
-            <button key={v} type="button" onClick={() => { setTela(v); setAberto(''); setModeloCapa(null) }} style={cartaoGrande}>
+            <button key={v} type="button" onClick={() => { setTela(v); setAberto('') }} style={cartaoGrande}>
               <span style={{ fontSize: 30 }}>{ic}</span><span style={{ flex: 1, textAlign: 'left' }}>{t}</span><span style={{ color: '#ff6600', fontSize: 26 }}>›</span>
             </button>
           ))}
@@ -202,7 +452,7 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
             {marcasPel.map(m => <option key={m} value={m}>{m}</option>)}
           </select>
           {marcaSel && (
-            <div style={{ marginTop: 16, borderRadius: 14, overflow: 'hidden', border: '1px solid #232b38' }}>
+            <div style={caixaLista}>
               {modelosPel.map(m => {
                 const on = aberto === m.chave
                 return (
@@ -233,65 +483,187 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
       )}
 
       {/* ─── Capas ─── */}
-      {!carregando && tela === 'Capas' && !modeloCapa && (
-        <div style={{ borderRadius: 14, overflow: 'hidden', border: '1px solid #232b38' }}>
-          {capas.length === 0 && <p style={{ color: '#888', padding: 14 }}>Nenhuma capa cadastrada.</p>}
-          {capas.map(({ p, marca }) => (
-            <button key={p.id} type="button" onClick={() => setModeloCapa(p)} style={{ ...linhaModelo, background: '#111722', color: '#fff' }}>
-              <span style={{ flex: 1, textAlign: 'left' }}>{p.modelo}<span style={{ display: 'block', color: '#8b95a3', fontSize: 11, fontWeight: 500 }}>{marca}</span></span>
-              <span style={{ color: '#ff6600', fontSize: 18 }}>›</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {!carregando && tela === 'Capas' && modeloCapa && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: 10 }}>
-          {variacoes.filter(v => v.produto_id === modeloCapa.id).map(v => (
-            <div key={v.id} style={{ background: '#111', border: '1px solid #222', borderRadius: 14, overflow: 'hidden' }}>
-              <div style={{ aspectRatio: '3 / 4', background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                {v.imagem_url ? <img src={v.imagem_url} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'contain' }} /> : <span style={{ color: '#999', fontSize: 12 }}>sem foto</span>}
-              </div>
-              <div style={{ padding: '8px 10px' }}>
-                <p style={{ margin: 0, color: '#ccc', fontSize: 12 }}>{v.publico}</p>
-                <p style={{ margin: '2px 0 0', color: v.quantidade > 0 ? '#25D366' : '#ff6b57', fontWeight: 800, fontSize: 14 }}>{v.quantidade > 0 ? `${v.quantidade} na loja` : 'Acabou'}</p>
-              </div>
+      {!carregando && tela === 'Capas' && (
+        <div>
+          <p style={rotuloCampo}>1. Cor</p>
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 14, flexWrap: 'wrap' }}>
+            {CORES_CAPA.map(c => {
+              const on = corSel === c.nome
+              const tem = capasPendentes.some(p => p.tipo === c.nome)
+              return (
+                <button key={c.nome} type="button" onClick={() => escolherCor(c.nome)} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, background: 'none', border: 'none', color: on ? '#ff8a3d' : '#ccc', fontWeight: on ? 800 : 500, fontSize: 12, fontFamily: 'inherit', cursor: 'pointer' }}>
+                  <span style={{ width: 52, height: 52, borderRadius: '50%', background: c.fundo, border: `3px solid ${on ? '#ff6600' : '#2a2a2a'}`, transform: on ? 'scale(1.1)' : 'none', boxShadow: on ? '0 0 0 3px #ff660033' : 'none', transition: '.15s' }} />
+                  {c.nome}
+                  {tem && <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#25D366', marginTop: -2 }} />}
+                </button>
+              )
+            })}
+          </div>
+          {corSel && (<>
+            <p style={rotuloCampo}>2. Marca</p>
+            <select value={marcaCapa} onChange={e => { setMarcaCapa(e.target.value); setAbertosCapa([]) }} style={campo}>
+              <option value="">Escolha a marca</option>
+              {marcasCapa.map(m => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </>)}
+          {corSel && marcaCapa && (<>
+            <div style={caixaLista}>
+              {listaCapa.map(m => {
+                const on = abertosCapa.includes(m.chave)
+                const q = rascunho[m.chave]?.qtd || 0
+                return (
+                  <div key={m.chave}>
+                    <button type="button" onClick={() => setAbertosCapa(l => (on ? l.filter(x => x !== m.chave) : [...l, m.chave]))} style={{ ...linhaModelo, background: on ? '#1c140c' : '#111722', color: on ? '#ff8a3d' : '#fff' }}>
+                      <span style={{ flex: 1, textAlign: 'left' }}>{m.modelo}</span>
+                      {q > 0 && <span style={{ color: '#ff8a3d', fontSize: 14 }}>{q}</span>}
+                      <span style={{ color: '#ff6600', fontSize: 18, transform: on ? 'rotate(90deg)' : 'none', transition: '.2s' }}>›</span>
+                    </button>
+                    {on && (
+                      <div style={{ display: 'flex', justifyContent: 'center', padding: '10px 0 14px', background: '#0d1219', borderBottom: '1px solid #232b38' }}>
+                        <Contador valor={q} cor="#ff8a3d" mais={() => mudarCapa(m, 1)} menos={() => mudarCapa(m, -1)} />
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
             </div>
-          ))}
+            <button type="button" onClick={salvarCor} disabled={salvando} style={btnLaranja}>{salvando ? 'Salvando...' : `Salvar ${corSel}`}</button>
+          </>)}
+          <div style={{ position: 'fixed', left: 0, right: 0, bottom: 0, padding: '10px 14px calc(14px + env(safe-area-inset-bottom))', background: 'linear-gradient(transparent, #0a0a0a 30%)' }}>
+            <button type="button" onClick={() => { setTela('pedidos'); setCatPedido('Capas'); window.scrollTo(0, 0) }} style={{ ...btnLaranja, background: '#168b50', maxWidth: 612, display: 'block', margin: '0 auto' }}>Fechar pedido</button>
+          </div>
         </div>
       )}
 
       {/* ─── Pedidos ─── */}
-      {!carregando && tela === 'pedidos' && (
-        <div style={{ background: '#111722', border: '1px solid #283242', borderRadius: 18, padding: 16 }}>
+      {!carregando && tela === 'pedidos' && !formEsp && (<>
+        <div style={painel}>
           <p style={rotuloCampo}>O que você vai pedir?</p>
-          <select value={catPedido} onChange={e => { setCatPedido(e.target.value as Categoria); setMarcados([]) }} style={campo}>
+          <select value={catPedido} onChange={e => { setCatPedido(e.target.value as Categoria | 'Especiais'); setMarcados([]); setLoteAberto('') }} style={campo}>
             <option value="Películas">Películas</option>
             <option value="Capas">Capas</option>
+            <option value="Especiais">Pedidos especiais</option>
           </select>
+
           {catPedido === 'Películas' && (<>
             <p style={rotuloCampo}>Tipo de película</p>
             <select value={tipoAtivo} onChange={e => { setTipoPedido(e.target.value); setMarcados([]) }} style={campo}>
               {tiposPedido.length === 0 && <option value="">Nenhum tipo</option>}
               {tiposPedido.map(t => <option key={t} value={t}>{t}</option>)}
             </select>
+            <p style={tituloLista}>Películas {tipoAtivo} para pedir</p>
+            {itensPel.length === 0 ? <p style={vazio}>Nenhum pedido pendente aqui.</p> : (<>
+              <button type="button" onClick={() => setMarcados(todosMarcados ? [] : idsLista)} style={{ ...btnCinza, marginBottom: 6 }}>{todosMarcados ? 'Desmarcar todos desta lista' : 'Marcar todos desta lista'}</button>
+              {itensPel.map(item => {
+                const on = marcados.includes(item.id)
+                return (
+                  <label key={item.id} style={linhaCheck}>
+                    <input type="checkbox" checked={on} onChange={() => setMarcados(m => (on ? m.filter(x => x !== item.id) : [...m, item.id]))} style={check} />
+                    <span style={{ flex: 1, textAlign: 'center', fontSize: 17 }}>{item.marca} {item.modelo}</span>
+                    <b style={{ color: '#ff8a3d', fontSize: 17, whiteSpace: 'nowrap' }}>{item.quantidade} un.</b>
+                  </label>
+                )
+              })}
+              {lembreteEspeciais}
+              <button type="button" onClick={enviarPeliculas} style={{ ...btnLaranja, background: '#168b50', marginTop: 14 }}>📲 Enviar lista pelo WhatsApp</button>
+              <button type="button" onClick={apagarMarcados} disabled={salvando} style={{ ...btnCinza, ...btnApagar }}>Apagar pedido</button>
+            </>)}
           </>)}
-          <p style={{ textAlign: 'center', fontWeight: 800, fontSize: 19, margin: '16px 0 12px' }}>{catPedido === 'Películas' ? `Películas ${tipoAtivo} para pedir` : 'Capas para pedir'}</p>
-          {itensPedido.length === 0 ? <p style={{ color: '#888', textAlign: 'center' }}>Nenhum pedido pendente aqui.</p> : (<>
-            <button type="button" onClick={() => setMarcados(todosMarcados ? marcados.filter(id => !idsLista.includes(id)) : [...new Set([...marcados, ...idsLista])])}
-              style={{ ...btnCinza, marginBottom: 6 }}>{todosMarcados ? 'Desmarcar todos desta lista' : 'Marcar todos desta lista'}</button>
-            {itensPedido.map(item => {
-              const on = marcados.includes(item.id)
+
+          {catPedido === 'Capas' && (<>
+            <p style={tituloLista}>Capas para pedir</p>
+            {capasAgrupadas.length === 0 ? <p style={vazio}>Nenhum pedido pendente aqui.</p> : (<>
+              {capasAgrupadas.map(m => (
+                <div key={m.marca + m.modelo} style={{ padding: '10px 2px', borderBottom: '1px solid #283242' }}>
+                  <b style={{ fontSize: 18 }}>{m.modelo}</b>
+                  {m.cores.map(c => (
+                    <div key={c.cor} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', fontSize: 16 }}>
+                      <span>{c.cor}</span><b style={{ color: '#ff8a3d' }}>{c.qtd}</b>
+                    </div>
+                  ))}
+                </div>
+              ))}
+              {lembreteEspeciais}
+              <button type="button" onClick={enviarCapas} style={{ ...btnLaranja, background: '#168b50', marginTop: 14 }}>📲 Enviar pelo WhatsApp</button>
+              <button type="button" onClick={apagarCapas} disabled={salvando} style={{ ...btnCinza, ...btnApagar }}>Apagar pedido</button>
+            </>)}
+          </>)}
+
+          {catPedido === 'Especiais' && (<>
+            <p style={tituloLista}>Pedidos especiais</p>
+            <p style={{ ...vazio, marginTop: -6 }}>Encomendas específicas dos clientes.</p>
+            <button type="button" onClick={() => setFormEsp({ ...especialVazio })} style={btnLaranja}>+ Novo pedido especial</button>
+            {especiais.length === 0 && <p style={vazio}>Nenhum pedido especial.</p>}
+            {especiais.map(e => {
+              const ok = e.status === 'recebido'
               return (
-                <label key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 2px', borderBottom: '1px solid #283242', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={on} onChange={() => setMarcados(m => (on ? m.filter(x => x !== item.id) : [...m, item.id]))} style={{ width: 24, height: 24, accentColor: '#ff6600' }} />
-                  <span style={{ flex: 1, textAlign: 'center', fontSize: 17 }}>{[item.marca, item.modelo].filter(Boolean).join(' ')}{item.detalhe ? ` — ${item.detalhe}` : ''}</span>
-                  <b style={{ color: '#ff8a3d', fontSize: 17, whiteSpace: 'nowrap' }}>{item.quantidade} un.</b>
-                </label>
+                <div key={e.id} style={{ marginTop: 12, padding: 14, borderRadius: 14, background: '#0d1219', border: `1px solid ${ok ? '#1d6b40' : '#7a2a2a'}` }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <b style={{ flex: 1, fontSize: 17 }}>{e.nome_cliente}</b>
+                    <span style={{ padding: '4px 10px', borderRadius: 20, fontSize: 12, fontWeight: 800, background: ok ? '#123d26' : '#3d1214', color: ok ? '#4ade80' : '#ff6b6b' }}>{ok ? 'Chegou' : 'Pendente'}</span>
+                  </div>
+                  <p style={{ margin: '6px 0 0', color: '#ccc', fontSize: 14 }}>📱 {e.modelo_aparelho} · {e.telefone}</p>
+                  <p style={{ margin: '6px 0 0', color: '#aab4c1', fontSize: 14, whiteSpace: 'pre-wrap' }}>{e.descricao}</p>
+                  <p style={{ margin: '6px 0 0', color: '#666', fontSize: 12 }}>{dataBR(e.created_at)}</p>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                    <button type="button" onClick={() => mudarStatusEspecial(e)} style={{ ...btnCinza, height: 42, fontSize: 14, flex: 1, background: ok ? '#18202c' : '#168b50', borderColor: ok ? '#303744' : '#168b50' }}>{ok ? 'Voltar para pendente' : '✓ Chegou'}</button>
+                    <button type="button" onClick={() => apagarEspecial(e)} style={{ ...btnCinza, ...btnApagar, marginTop: 0, height: 42, width: 90, fontSize: 14 }}>Apagar</button>
+                  </div>
+                </div>
               )
             })}
-            <button type="button" onClick={enviarWhatsApp} style={{ ...btnLaranja, background: '#168b50', marginTop: 14 }}>📲 Enviar lista pelo WhatsApp</button>
-            <button type="button" onClick={apagarMarcados} disabled={salvando} style={{ ...btnCinza, marginTop: 10, background: '#2a1517', borderColor: '#5c2a2e', color: '#ff9a9a' }}>Apagar pedido</button>
           </>)}
+        </div>
+
+        {/* Pedidos enviados, esperando chegar */}
+        {catPedido !== 'Especiais' && lotesDaCategoria.length > 0 && (
+          <div style={{ marginTop: 18 }}>
+            <p style={{ ...rotuloCampo, textAlign: 'left', margin: '0 0 8px 4px' }}>Pedidos enviados — confira quando chegar</p>
+            {lotesDaCategoria.map(l => {
+              const on = loteAberto === l.chave
+              return (
+                <div key={l.chave} style={{ ...caixaLista, marginTop: 10 }}>
+                  <button type="button" onClick={() => abrirLote(l.chave)} style={{ ...linhaModelo, background: on ? '#1c140c' : '#111722', color: on ? '#ff8a3d' : '#fff' }}>
+                    <span style={{ flex: 1, textAlign: 'left' }}>{l.data} — {l.categoria}</span>
+                    <span style={{ color: '#ff6600', fontSize: 18, transform: on ? 'rotate(90deg)' : 'none', transition: '.2s' }}>›</span>
+                  </button>
+                  {on && (
+                    <div style={{ background: '#0d1219', padding: '4px 12px 14px' }}>
+                      {l.itens.map(i => {
+                        const ok = chegou.includes(i.id)
+                        return (
+                          <label key={i.id} style={linhaCheck}>
+                            <input type="checkbox" checked={ok} onChange={() => setChegou(c => (ok ? c.filter(x => x !== i.id) : [...c, i.id]))} style={check} />
+                            <span style={{ flex: 1, fontSize: 16 }}>{l.categoria === 'Películas' ? `${i.marca || ''} ${i.modelo || ''} — ${i.tipo || ''}` : `${i.modelo || i.nome_produto || ''} — ${i.tipo || ''}`}</span>
+                            <b style={{ color: '#ff8a3d', fontSize: 16, whiteSpace: 'nowrap' }}>{i.quantidade} un.</b>
+                          </label>
+                        )
+                      })}
+                      <button type="button" onClick={() => setChegou(c => (c.length === l.itens.length ? [] : l.itens.map(i => i.id)))} style={{ ...btnCinza, marginTop: 12, height: 44, fontSize: 14 }}>{chegou.length === l.itens.length ? 'Desmarcar todos' : 'Marcar todos'}</button>
+                      <button type="button" onClick={() => concluirLote(l)} disabled={salvando} style={btnLaranja}>{salvando ? 'Salvando...' : 'Pedido concluído'}</button>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </>)}
+
+      {/* ─── Novo pedido especial ─── */}
+      {!carregando && tela === 'pedidos' && formEsp && (
+        <div style={painel}>
+          <p style={{ ...tituloLista, fontSize: 22 }}>Novo pedido especial</p>
+          {([['nome_cliente', 'Nome do cliente'], ['telefone', 'Telefone'], ['modelo_aparelho', 'Modelo do aparelho']] as const).map(([k, rot]) => (
+            <div key={k}>
+              <p style={rotuloCampo}>{rot}</p>
+              <input value={formEsp[k]} onChange={e => setFormEsp({ ...formEsp, [k]: e.target.value })} inputMode={k === 'telefone' ? 'tel' : undefined} style={campo} />
+            </div>
+          ))}
+          <p style={rotuloCampo}>Descrição</p>
+          <textarea value={formEsp.descricao} onChange={e => setFormEsp({ ...formEsp, descricao: e.target.value })} rows={5} style={{ ...campo, height: 'auto', padding: 14, resize: 'vertical' }} />
+          <button type="button" onClick={salvarEspecial} disabled={salvando} style={{ ...btnLaranja, marginTop: 18 }}>{salvando ? 'Salvando...' : 'Salvar pedido'}</button>
+          <button type="button" onClick={() => setFormEsp(null)} style={{ ...btnCinza, marginTop: 10 }}>Cancelar</button>
         </div>
       )}
     </div>
@@ -311,10 +683,17 @@ function Contador({ valor, cor, mais, menos }: { valor: number; cor: string; mai
 
 const cartaoGrande: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 14, background: '#111', border: '1px solid #2a2a2a', borderRadius: 18, padding: '20px 18px', color: '#fff', fontSize: 20, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit' }
 const btnVoltar: React.CSSProperties = { width: 40, height: 40, borderRadius: '50%', border: '1px solid #333', background: '#151515', color: '#fff', fontSize: 24, lineHeight: 1, cursor: 'pointer' }
-const rotuloCampo: React.CSSProperties = { color: '#aab4c1', fontSize: 14, textAlign: 'center', margin: '10px 0 6px' }
+const rotuloCampo: React.CSSProperties = { color: '#aab4c1', fontSize: 14, textAlign: 'center', margin: '14px 0 6px' }
 const campo: React.CSSProperties = { width: '100%', height: 54, background: '#111722', color: '#fff', border: '1px solid #303744', borderRadius: 16, padding: '0 14px', fontSize: 18, fontFamily: 'inherit', boxSizing: 'border-box' }
+const caixaLista: React.CSSProperties = { marginTop: 16, borderRadius: 14, overflow: 'hidden', border: '1px solid #232b38' }
 const linhaModelo: React.CSSProperties = { width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '15px 14px', border: 'none', borderBottom: '1px solid #232b38', fontSize: 16, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }
 const gradeTipos: React.CSSProperties = { display: 'grid', gridTemplateColumns: '1fr 70px 70px', alignItems: 'center' }
 const btnMaisMenos: React.CSSProperties = { width: 36, height: 28, borderRadius: 9, border: '1px solid #303744', background: '#151c27', color: '#fff', fontSize: 18, fontWeight: 800, lineHeight: 1, cursor: 'pointer' }
 const btnLaranja: React.CSSProperties = { width: '100%', marginTop: 12, height: 52, border: 'none', borderRadius: 14, background: '#ff6600', color: '#fff', fontSize: 17, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit' }
 const btnCinza: React.CSSProperties = { width: '100%', height: 52, borderRadius: 14, border: '1px solid #303744', background: '#18202c', color: '#fff', fontSize: 16, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit' }
+const btnApagar: React.CSSProperties = { marginTop: 10, background: '#2a1517', borderColor: '#5c2a2e', color: '#ff9a9a' }
+const painel: React.CSSProperties = { background: '#111722', border: '1px solid #283242', borderRadius: 18, padding: 16 }
+const tituloLista: React.CSSProperties = { textAlign: 'center', fontWeight: 800, fontSize: 19, margin: '16px 0 12px' }
+const vazio: React.CSSProperties = { color: '#888', textAlign: 'center' }
+const linhaCheck: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 12, padding: '14px 2px', borderBottom: '1px solid #283242', cursor: 'pointer' }
+const check: React.CSSProperties = { width: 24, height: 24, accentColor: '#ff6600', flexShrink: 0 }
