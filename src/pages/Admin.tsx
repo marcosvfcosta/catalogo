@@ -245,7 +245,7 @@ export default function Admin() {
   const [apPreco, setApPreco] = useState('')
 
   // ─── Lista do dia ───
-  const [modoCadastro, setModoCadastro] = useState<'produto' | 'lista'>('produto')
+  const [modoCadastro, setModoCadastro] = useState<'produto' | 'lista'>('lista') // abre direto na Lista do dia
   const [textoLista, setTextoLista] = useState('')
   const [lendoLista, setLendoLista] = useState(false)
   // De qual fornecedor é a lista colada (fica salvo no aparelho o fornecedor do preço mais barato)
@@ -1228,6 +1228,9 @@ export default function Admin() {
   }
 
   // ─── Finalizar o dia: indisponível o que não veio em NENHUMA lista de hoje ───
+  // abre o admin já na Lista do dia: carrega o resumo de hoje
+  useEffect(() => { carregarResumoHoje() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   async function carregarResumoHoje() {
     const { data } = await supabase.from('aparelhos').select('id, chave, disponivel, ultima_lista')
     const daLista = ((data || []) as { chave?: string; disponivel?: boolean; ultima_lista?: string }[]).filter(a => a.chave)
@@ -1623,10 +1626,7 @@ export default function Admin() {
       <div style={abasContainer}>
         <button style={aba === 'cadastrar' ? abaAtiva : abaInativa} onClick={() => setAba('cadastrar')}>+ Cadastrar</button>
         <button style={aba === 'capas' ? abaAtiva : abaInativa} onClick={() => setAba('capas')}>📱 Capas</button>
-        <button style={aba === 'aparelhos' ? abaAtiva : abaInativa} onClick={() => setAba('aparelhos')}>🤝</button>
         <button style={aba === 'precos' || aba === 'lista' ? abaAtiva : abaInativa} onClick={() => { setAba('precos'); carregarAparelhos() }}>💰 Preços</button>
-        <button style={aba === 'hero' ? abaAtiva : abaInativa} onClick={() => setAba('hero')}>🖼 Hero</button>
-        <button style={aba === 'vitrine' ? abaAtiva : abaInativa} onClick={() => setAba('vitrine')}>🏷 Vitrine</button>
         <button style={aba === 'ia' ? abaAtiva : abaInativa} onClick={() => setAba('ia')}>🤖 IA</button>
       </div>
 
