@@ -1431,7 +1431,7 @@ export default function Negociacao() {
     const despesa = despesaDe(c)
     if (editLucro?.id === c.id) {
       const total = parseValor(editLucro.lucro) - parseValor(editLucro.despesa)
-      const campo = { width: '100%', boxSizing: 'border-box' as const, background: '#000', border: '1px solid #333', color: '#fff', borderRadius: 10, padding: '9px 10px', fontSize: 16, fontFamily: 'inherit', margin: '3px 0 8px' }
+      const campo = { width: '100%', boxSizing: 'border-box' as const, background: '#0b0b0b', border: '1px solid #333', color: '#fff', borderRadius: 10, padding: '9px 10px', fontSize: 16, fontFamily: 'inherit', margin: '3px 0 8px' }
       return (
         <div onClick={pare} style={{ marginTop: 12, background: '#0b0b0b', borderRadius: 12, padding: 12, textAlign: 'left' }}>
           <label style={{ color: '#aaa', fontSize: 12 }}>Lucro do aparelho</label>
@@ -1580,14 +1580,14 @@ export default function Negociacao() {
               <span>Valor de venda</span><b style={{ color: '#25D366' }}>{fmt(pedeLucro.valor)}</b>
             </div>
             <p style={{ color: '#ccc', fontSize: 14, margin: '0 0 6px', textAlign: 'left' }}>Lucro do aparelho</p>
-            <div style={{ display: 'flex', alignItems: 'center', background: '#000', border: '2px solid #ff6600', borderRadius: 12, padding: '10px 14px', marginBottom: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', background: '#0b0b0b', border: '2px solid #ff6600', borderRadius: 12, padding: '10px 14px', marginBottom: 6 }}>
               <span style={{ color: '#888', fontSize: 18, marginRight: 6 }}>R$</span>
               <input autoFocus inputMode="decimal" value={lucroTxt} onChange={e => setLucroTxt(e.target.value)} placeholder="0"
                 style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', outline: 'none', color: '#fff', fontSize: 24, fontWeight: 800, fontFamily: 'inherit' }} />
             </div>
             <p style={{ color: '#777', fontSize: 11, margin: '0 0 12px', textAlign: 'left' }}>Já vem com o lucro da lista (venda − custo). Mude se deu desconto.</p>
             <p style={{ color: '#ccc', fontSize: 14, margin: '0 0 6px', textAlign: 'left' }}>Despesa desse aparelho <span style={{ color: '#777', fontSize: 12 }}>(película, capa, frete...)</span></p>
-            <div style={{ display: 'flex', alignItems: 'center', background: '#000', border: '1px solid #ff4d4d', borderRadius: 12, padding: '8px 14px', marginBottom: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', background: '#0b0b0b', border: '1px solid #ff4d4d', borderRadius: 12, padding: '8px 14px', marginBottom: 12 }}>
               <span style={{ color: '#ff4d4d', fontSize: 16, marginRight: 6 }}>− R$</span>
               <input inputMode="decimal" value={despesaTxt} onChange={e => setDespesaTxt(e.target.value)} placeholder="0"
                 style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', outline: 'none', color: '#ff4d4d', fontSize: 20, fontWeight: 800, fontFamily: 'inherit' }} />
@@ -1622,7 +1622,7 @@ export default function Negociacao() {
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span style={{ color: '#aaa', fontSize: 13, flex: 1 }}>Lucro</span>
-                  <div style={{ display: 'flex', alignItems: 'center', background: '#000', border: '2px solid #ff6600', borderRadius: 10, padding: '6px 10px', width: 150 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', background: '#0b0b0b', border: '2px solid #ff6600', borderRadius: 10, padding: '6px 10px', width: 150 }}>
                     <span style={{ color: '#888', marginRight: 6 }}>R$</span>
                     <input inputMode="decimal" value={x.lucro} placeholder="0" autoFocus={i === 0}
                       onChange={e => setLucroVarios(v => v && ({ ...v, itens: v.itens.map((y, k) => (k === i ? { ...y, lucro: e.target.value } : y)) }))}
@@ -1636,7 +1636,7 @@ export default function Negociacao() {
               <span>Valor total da venda</span><b style={{ color: '#25D366' }}>{fmt(totalVenda)}</b>
             </div>
             <p style={{ color: '#ccc', fontSize: 14, margin: '0 0 6px', textAlign: 'left' }}>Despesa da venda <span style={{ color: '#777', fontSize: 12 }}>(película, capa, frete...)</span></p>
-            <div style={{ display: 'flex', alignItems: 'center', background: '#000', border: '1px solid #ff4d4d', borderRadius: 12, padding: '8px 14px', marginBottom: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', background: '#0b0b0b', border: '1px solid #ff4d4d', borderRadius: 12, padding: '8px 14px', marginBottom: 12 }}>
               <span style={{ color: '#ff4d4d', fontSize: 16, marginRight: 6 }}>− R$</span>
               <input inputMode="decimal" value={despesaVarios} onChange={e => setDespesaVarios(e.target.value)} placeholder="0"
                 style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', outline: 'none', color: '#ff4d4d', fontSize: 20, fontWeight: 800, fontFamily: 'inherit' }} />
