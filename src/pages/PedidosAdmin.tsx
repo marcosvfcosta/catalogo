@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../supabase'
 import { chaveModeloPeliculas, compararLancamentoPeliculas, compararMarcasPeliculas, marcaDaPelicula, tipoDaPelicula } from './pedidosRegras'
 
@@ -22,10 +22,17 @@ const CORES_CAPA = [
 const especialVazio = { nome_cliente: '', telefone: '', modelo_aparelho: '', descricao: '' }
 const chaveDe = (marca: string, modelo: string) => `${marca}:${chaveModeloPeliculas(modelo)}`
 const dataBR = (iso: string) => new Date(iso).toLocaleDateString('pt-BR')
+// Guarda onde parou (tela, escolhas e números ainda não salvos) para voltar no mesmo ponto
+const CHAVE_SALVO = 'pedidoTela'
+function lerSalvo(): Record<string, unknown> {
+  try { return JSON.parse(localStorage.getItem(CHAVE_SALVO) || '{}') } catch { return {} }
+}
 const msgErro = (e: unknown) => (e instanceof Error ? e.message : (e as { message?: string })?.message || JSON.stringify(e))
 
 export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
-  const [tela, setTela] = useState<'inicio' | Categoria | 'pedidos'>('inicio')
+  const [salvo] = useState(lerSalvo)
+  const ini = <T,>(k: string, padrao: T): T => (salvo[k] !== undefined ? (salvo[k] as T) : padrao)
+  const [tela, setTela] = useState<'inicio' | Categoria | 'pedidos'>(() => ini('tela', 'inicio'))
   const [produtos, setProdutos] = useState<Produto[]>([])
   const [variacoes, setVariacoes] = useState<Variacao[]>([])
   const [pedidos, setPedidos] = useState<Pedido[]>([])
@@ -34,21 +41,37 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
   const [erro, setErro] = useState('')
   const [salvando, setSalvando] = useState(false)
   // Películas
-  const [marcaSel, setMarcaSel] = useState('')
-  const [aberto, setAberto] = useState('')
-  const [linhas, setLinhas] = useState<LinhaTipo[]>([])
+  const [marcaSel, setMarcaSel] = useState(() => ini('marcaSel', ''))
+  const [aberto, setAberto] = useState(() => ini('aberto', ''))
+  const [linhas, setLinhas] = useState<LinhaTipo[]>(() => ini('linhas', []))
   // Capas
-  const [corSel, setCorSel] = useState('')
-  const [marcaCapa, setMarcaCapa] = useState('')
-  const [abertosCapa, setAbertosCapa] = useState<string[]>([])
-  const [rascunho, setRascunho] = useState<Record<string, { marca: string; modelo: string; qtd: number }>>({})
+  const [corSel, setCorSel] = useState(() => ini('corSel', ''))
+  const [marcaCapa, setMarcaCapa] = useState(() => ini('marcaCapa', ''))
+  const [abertosCapa, setAbertosCapa] = useState<string[]>(() => ini('abertosCapa', []))
+  const [rascunho, setRascunho] = useState<Record<string, { marca: string; modelo: string; qtd: number }>>(() => ini('rascunho', {}))
   // Pedidos
-  const [catPedido, setCatPedido] = useState<Categoria | 'Especiais'>('Películas')
-  const [tipoPedido, setTipoPedido] = useState('')
+  const [catPedido, setCatPedido] = useState<Categoria | 'Especiais'>(() => ini('catPedido', 'Películas'))
+  const [tipoPedido, setTipoPedido] = useState(() => ini('tipoPedido', ''))
   const [marcados, setMarcados] = useState<string[]>([])
-  const [loteAberto, setLoteAberto] = useState('')
-  const [chegou, setChegou] = useState<string[]>([])
-  const [formEsp, setFormEsp] = useState<typeof especialVazio | null>(null)
+  const [loteAberto, setLoteAberto] = useState(() => ini('loteAberto', ''))
+  const [chegou, setChegou] = useState<string[]>(() => ini('chegou', []))
+  const [formEsp, setFormEsp] = useState<typeof especialVazio | null>(() => ini('formEsp', null))
+  const rolagem = useRef<HTMLDivElement>(null)
+  const scrollSalvo = useRef(ini('scroll', 0))
+  const toque = useRef<{ x: number; y: number } | null>(null)
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHAVE_SALVO, JSON.stringify({ tela, marcaSel, aberto, linhas, corSel, marcaCapa, abertosCapa, rascunho, catPedido, tipoPedido, loteAberto, chegou, formEsp, scroll: scrollSalvo.current }))
+    } catch { /* sem armazenamento */ }
+  }, [tela, marcaSel, aberto, linhas, corSel, marcaCapa, abertosCapa, rascunho, catPedido, tipoPedido, loteAberto, chegou, formEsp])
+  function guardarRolagem() {
+    scrollSalvo.current = rolagem.current?.scrollTop || 0
+    try {
+      const atual = lerSalvo()
+      localStorage.setItem(CHAVE_SALVO, JSON.stringify({ ...atual, scroll: scrollSalvo.current }))
+    } catch { /* sem armazenamento */ }
+  }
 
   async function carregar() {
     setCarregando(true); setErro('')
@@ -67,6 +90,12 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
     setCarregando(false)
   }
   useEffect(() => { carregar() }, [])
+  const rolagemRestaurada = useRef(false)
+  useEffect(() => {
+    if (carregando || rolagemRestaurada.current) return
+    rolagemRestaurada.current = true
+    requestAnimationFrame(() => { if (rolagem.current) rolagem.current.scrollTop = scrollSalvo.current })
+  }, [carregando])
 
   // ─── Películas ───
   const peliculas = useMemo(() => produtos.filter(p => p.ativo !== false && p.categoria === 'Películas'), [produtos])
@@ -191,7 +220,7 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
         if (r.error) throw r.error
       }
       setCorSel(''); setMarcaCapa(''); setAbertosCapa([]); setRascunho({})
-      window.scrollTo(0, 0)
+      irParaTopo()
       await carregar()
     } catch (e) {
       alert('Não salvou: ' + msgErro(e))
@@ -405,10 +434,21 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
     carregar()
   }
 
+  function irParaTopo() { if (rolagem.current) rolagem.current.scrollTop = 0; scrollSalvo.current = 0 }
+  // Arrastar o dedo da esquerda para a direita = voltar
+  function inicioToque(e: React.TouchEvent) { const t = e.touches[0]; toque.current = { x: t.clientX, y: t.clientY } }
+  function fimToque(e: React.TouchEvent) {
+    const ini = toque.current; toque.current = null
+    if (!ini) return
+    const t = e.changedTouches[0]
+    const dx = t.clientX - ini.x, dy = Math.abs(t.clientY - ini.y)
+    if (dx > 80 && dx > dy * 2 && tela !== 'inicio') voltar()
+  }
+
   function voltar() {
     if (formEsp) setFormEsp(null)
     else if (tela === 'Capas' && corSel) { setCorSel(''); setMarcaCapa(''); setRascunho({}) }
-    else if (tela !== 'inicio') { setTela('inicio'); setAberto('') }
+    else if (tela !== 'inicio') { setTela('inicio'); setAberto(''); irParaTopo() }
     else onSair()
   }
   const titulo = tela === 'inicio' ? 'Pedido' : tela === 'pedidos' ? 'Pedidos' : tela
@@ -422,8 +462,9 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
   const lotesDaCategoria = lotes.filter(l => l.categoria === catPedido)
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1000, overflowY: 'auto', background: '#0a0a0a', color: '#fff' }}>
-    <div style={{ maxWidth: 640, margin: '0 auto', padding: 'calc(16px + env(safe-area-inset-top)) 14px 120px' }}>
+    <div ref={rolagem} onScroll={guardarRolagem} onTouchStart={inicioToque} onTouchEnd={fimToque}
+      style={{ position: 'fixed', inset: 0, zIndex: 1000, overflowY: 'auto', background: '#0a0a0a', color: '#fff' }}>
+    <div style={{ maxWidth: 640, margin: '0 auto', padding: `calc(16px + env(safe-area-inset-top)) 14px ${tela === 'Capas' && corSel ? 200 : 120}px` }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18 }}>
         <button type="button" onClick={voltar} style={btnVoltar} aria-label="Voltar">‹</button>
         <h2 style={{ color: '#ff6600', fontSize: 24, fontWeight: 900, margin: 0, flex: 1, textAlign: 'center' }}>{titulo}</h2>
@@ -436,7 +477,7 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
       {!carregando && tela === 'inicio' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {([['Películas', '🛡️', 'Películas'], ['Capas', '📱', 'Capas'], ['pedidos', '📦', 'Pedidos']] as const).map(([v, ic, t]) => (
-            <button key={v} type="button" onClick={() => { setTela(v); setAberto('') }} style={cartaoGrande}>
+            <button key={v} type="button" onClick={() => { setTela(v); setAberto(''); irParaTopo() }} style={cartaoGrande}>
               <span style={{ fontSize: 30 }}>{ic}</span><span style={{ flex: 1, textAlign: 'left' }}>{t}</span><span style={{ color: '#ff6600', fontSize: 26 }}>›</span>
             </button>
           ))}
@@ -527,10 +568,10 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
                 )
               })}
             </div>
-            <button type="button" onClick={salvarCor} disabled={salvando} style={btnLaranja}>{salvando ? 'Salvando...' : `Salvar ${corSel}`}</button>
           </>)}
           <div style={{ position: 'fixed', left: 0, right: 0, bottom: 0, padding: '10px 14px calc(14px + env(safe-area-inset-bottom))', background: 'linear-gradient(transparent, #0a0a0a 30%)' }}>
-            <button type="button" onClick={() => { setTela('pedidos'); setCatPedido('Capas'); window.scrollTo(0, 0) }} style={{ ...btnLaranja, background: '#168b50', maxWidth: 612, display: 'block', margin: '0 auto' }}>Fechar pedido</button>
+            {corSel && <button type="button" onClick={salvarCor} disabled={salvando} style={{ ...btnLaranja, maxWidth: 612, display: 'block', margin: '0 auto 10px' }}>{salvando ? 'Salvando...' : `Salvar ${corSel}`}</button>}
+            <button type="button" onClick={() => { setTela('pedidos'); setCatPedido('Capas'); irParaTopo() }} style={{ ...btnLaranja, background: '#168b50', maxWidth: 612, display: 'block', margin: '0 auto' }}>Fechar pedido</button>
           </div>
         </div>
       )}

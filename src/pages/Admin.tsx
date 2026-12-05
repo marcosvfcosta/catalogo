@@ -210,7 +210,10 @@ const CORES_HEX: Record<string, string> = {
 export default function Admin() {
   const navigate = useNavigate()
   const [produtos, setProdutos] = useState<Produto[]>([])
-  const [aba, setAba] = useState<'cadastrar' | 'lista' | 'capas' | 'aparelhos' | 'hero' | 'vitrine' | 'ia' | 'precos' | 'pedido'>('cadastrar')
+  const [aba, setAba] = useState<'cadastrar' | 'lista' | 'capas' | 'aparelhos' | 'hero' | 'vitrine' | 'ia' | 'precos' | 'pedido'>(() => {
+    try { return localStorage.getItem('adminAba') === 'pedido' ? 'pedido' : 'cadastrar' } catch { return 'cadastrar' }
+  })
+  useEffect(() => { try { localStorage.setItem('adminAba', aba) } catch { /* sem armazenamento */ } }, [aba])
   const [marcaPreco, setMarcaPreco] = useState('Todos')
   const [precoAberto, setPrecoAberto] = useState<string | null>(null)
   const [memAdmin, setMemAdmin] = useState<Record<string, string>>({}) // memória escolhida em cada modelo (Preços)
