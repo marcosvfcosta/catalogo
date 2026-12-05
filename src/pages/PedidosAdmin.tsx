@@ -11,7 +11,8 @@ type Especial = { id: string; nome_cliente: string; telefone: string; modelo_apa
 type LinhaTipo = { tipo: string; estoque: number; estoqueOriginal: number; pedir: number; ids: string[] }
 type ModeloLista = { chave: string; modelo: string; marca: string; produtos: Produto[] }
 
-const TIPOS_PELICULA = ['3D', '3D Privativa', '3D Fosca', '9D', '9D Fosca', '9D Privativa', '9D Fosca Privativa']
+const TIPOS_PELICULA = ['3D', '3D Fosca', '9D', '9D Fosca', '3D Privativa', '9D Privativa', '9D Fosca Privativa']
+const ehPrivativa = (t: string) => /privac|privativ/i.test(t)
 const CORES_CAPA = [
   { nome: 'Preto', fundo: '#000' },
   { nome: 'Transparente', fundo: 'repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 14px 14px' },
@@ -55,6 +56,7 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
   const [marcados, setMarcados] = useState<string[]>([])
   const [loteAberto, setLoteAberto] = useState(() => ini('loteAberto', ''))
   const [chegou, setChegou] = useState<string[]>(() => ini('chegou', []))
+  const [coresFora, setCoresFora] = useState<string[]>([])
   const [formEsp, setFormEsp] = useState<typeof especialVazio | null>(() => ini('formEsp', null))
   const rolagem = useRef<HTMLDivElement>(null)
   const scrollSalvo = useRef(ini('scroll', 0))
@@ -119,7 +121,9 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
     if (!m) return
     const ids = new Set(m.produtos.map(p => p.id))
     const vs = variacoes.filter(v => ids.has(v.produto_id))
+    // Sem privacidade em cima, privativas embaixo
     const tipos = [...TIPOS_PELICULA, ...[...new Set(vs.map(v => tipoDaPelicula(v.nome)))].filter(t => !TIPOS_PELICULA.includes(t))]
+      .sort((a, b) => Number(ehPrivativa(a)) - Number(ehPrivativa(b)))
     setLinhas(tipos.map(tipo => {
       const doTipo = vs.filter(v => tipoDaPelicula(v.nome) === tipo)
       const est = doTipo.reduce((t, v) => t + Number(v.quantidade || 0), 0)
@@ -249,22 +253,23 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
   const idsLista = itensPel.map(i => i.id)
   const todosMarcados = idsLista.length > 0 && idsLista.every(id => marcados.includes(id))
 
-  // ─── Pedidos: capas pendentes agrupadas por modelo ───
-  const capasAgrupadas = useMemo(() => {
-    const g = new Map<string, { marca: string; modelo: string; cores: { cor: string; qtd: number }[] }>()
+  // ─── Pedidos: capas pendentes agrupadas por cor ───
+  const capasPorCor = useMemo(() => {
+    const g = new Map<string, { cor: string; itens: { marca: string; modelo: string; qtd: number; ids: string[] }[] }>()
     for (const p of capasPendentes) {
-      const marca = marcaDaPelicula({ marca: p.marca || '', modelo: p.modelo || '' } as never)
-      const chave = chaveDe(marca, p.modelo || p.nome_produto || '')
-      const item = g.get(chave) || { marca, modelo: p.modelo || p.nome_produto || 'Item', cores: [] }
       const cor = p.tipo || 'Sem cor'
-      const ja = item.cores.find(c => c.cor === cor)
-      if (ja) ja.qtd += Number(p.quantidade || 0); else item.cores.push({ cor, qtd: Number(p.quantidade || 0) })
-      g.set(chave, item)
+      const grupo = g.get(cor) || { cor, itens: [] }
+      const marca = marcaDaPelicula({ marca: p.marca || '', modelo: p.modelo || '' } as never)
+      const modelo = p.modelo || p.nome_produto || 'Item'
+      const ja = grupo.itens.find(i => i.marca === marca && chaveModeloPeliculas(i.modelo) === chaveModeloPeliculas(modelo))
+      if (ja) { ja.qtd += Number(p.quantidade || 0); ja.ids.push(p.id) } else grupo.itens.push({ marca, modelo, qtd: Number(p.quantidade || 0), ids: [p.id] })
+      g.set(cor, grupo)
     }
     const ordemCor = (c: string) => { const i = CORES_CAPA.findIndex(x => x.nome === c); return i < 0 ? 99 : i }
-    return [...g.values()].map(x => ({ ...x, cores: x.cores.sort((a, b) => ordemCor(a.cor) - ordemCor(b.cor)) }))
-      .sort((a, b) => compararMarcasPeliculas(a.marca, b.marca) || compararLancamentoPeliculas(a.marca, a.modelo, b.modelo))
+    return [...g.values()].sort((a, b) => ordemCor(a.cor) - ordemCor(b.cor))
+      .map(x => ({ ...x, itens: x.itens.sort((a, b) => compararMarcasPeliculas(a.marca, b.marca) || compararLancamentoPeliculas(a.marca, a.modelo, b.modelo)) }))
   }, [capasPendentes])
+  const coresEnviar = capasPorCor.filter(c => !coresFora.includes(c.cor))
 
   // ─── Pedidos enviados (aguardando chegar), agrupados por data ───
   const lotes = useMemo(() => {
@@ -321,10 +326,13 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
   }
 
   function enviarCapas() {
-    if (!capasAgrupadas.length) return
-    const msg = capasAgrupadas.map(m => `*${m.modelo}*\n\n` + m.cores.map(c => `${c.cor} ${c.qtd}`).join('\n')).join('\n\n')
+    if (!coresEnviar.length) { alert('Marque a cor que vai enviar'); return }
+    // quantidade afastada do modelo para não confundir
+    const maior = Math.max(0, ...coresEnviar.flatMap(c => c.itens.map(i => i.modelo.length)))
+    const msg = coresEnviar.map(c => `*${c.cor}*\n\n` + c.itens.map(i => `${i.modelo}${' '.repeat(maior - i.modelo.length + 6)}*${i.qtd}*`).join('\n')).join('\n\n')
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer')
-    marcarComoEnviado(capasPendentes.map(p => ({ id: 'm-' + p.id, marca: p.marca || '', modelo: p.modelo || '', tipo: p.tipo || '', quantidade: p.quantidade })), 'Capas')
+    const ids = new Set(coresEnviar.flatMap(c => c.itens.flatMap(i => i.ids)))
+    marcarComoEnviado(capasPendentes.filter(p => ids.has(p.id)).map(p => ({ id: 'm-' + p.id, marca: p.marca || '', modelo: p.modelo || '', tipo: p.tipo || '', quantidade: p.quantidade })), 'Capas')
   }
 
   async function apagarMarcados() {
@@ -342,9 +350,10 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
   }
 
   async function apagarCapas() {
-    if (!capasPendentes.length || !confirm('Apagar todo o pedido de capas que ainda não foi enviado?')) return
+    if (!coresEnviar.length) { alert('Marque a cor que quer apagar'); return }
+    if (!confirm(`Apagar o pedido de ${coresEnviar.map(c => c.cor).join(', ')}?`)) return
     setSalvando(true)
-    await supabase.from('pedidos_manuais').delete().in('id', capasPendentes.map(p => p.id)).eq('status', 'pendente')
+    await supabase.from('pedidos_manuais').delete().in('id', coresEnviar.flatMap(c => c.itens.flatMap(i => i.ids))).eq('status', 'pendente')
     setSalvando(false)
     carregar()
   }
@@ -506,13 +515,20 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
                       <div style={{ background: '#0d1219', borderBottom: '1px solid #232b38', padding: '10px 12px 14px' }}>
                         <div style={gradeTipos}><span /><b style={{ textAlign: 'center', color: '#8b95a3', fontSize: 13 }}>Estoque</b><b style={{ textAlign: 'center', color: '#ff8a3d', fontSize: 13 }}>Pedir</b></div>
                         {linhas.map((l, i) => (
-                          <div key={l.tipo} style={{ ...gradeTipos, padding: '6px 2px', borderTop: '1px solid #1d2430' }}>
+                          <div key={l.tipo}>
+                          {ehPrivativa(l.tipo) && !ehPrivativa(linhas[i - 1]?.tipo || '') && (
+                            <p style={{ margin: '10px 0 2px', paddingTop: 8, borderTop: '2px solid #2d3a4d', color: '#8b95a3', fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5 }}>Privativas</p>
+                          )}
+                          <div style={{ ...gradeTipos, padding: '6px 2px', borderTop: '1px solid #1d2430' }}>
                             <b style={{ fontSize: 15 }}>{l.tipo}</b>
                             <Contador valor={l.estoque} cor={l.estoque ? '#fff' : '#ff6b57'} mais={() => mudar(i, 'estoque', 1)} menos={() => mudar(i, 'estoque', -1)} />
                             <Contador valor={l.pedir} cor="#ff8a3d" mais={() => mudar(i, 'pedir', 1)} menos={() => mudar(i, 'pedir', -1)} />
                           </div>
+                          </div>
                         ))}
-                        <button type="button" onClick={salvarModelo} disabled={salvando} style={btnLaranja}>{salvando ? 'Salvando...' : 'Salvar'}</button>
+                        <div style={barraFixa}>
+                          <button type="button" onClick={salvarModelo} disabled={salvando} style={{ ...btnLaranja, maxWidth: 612, display: 'block', margin: '0 auto' }}>{salvando ? 'Salvando...' : `Salvar ${m.modelo}`}</button>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -613,17 +629,26 @@ export default function PedidosAdmin({ onSair }: { onSair: () => void }) {
 
           {catPedido === 'Capas' && (<>
             <p style={tituloLista}>Capas para pedir</p>
-            {capasAgrupadas.length === 0 ? <p style={vazio}>Nenhum pedido pendente aqui.</p> : (<>
-              {capasAgrupadas.map(m => (
-                <div key={m.marca + m.modelo} style={{ padding: '10px 2px', borderBottom: '1px solid #283242' }}>
-                  <b style={{ fontSize: 18 }}>{m.modelo}</b>
-                  {m.cores.map(c => (
-                    <div key={c.cor} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', fontSize: 16 }}>
-                      <span>{c.cor}</span><b style={{ color: '#ff8a3d' }}>{c.qtd}</b>
-                    </div>
-                  ))}
-                </div>
-              ))}
+            {capasPorCor.length === 0 ? <p style={vazio}>Nenhum pedido pendente aqui.</p> : (<>
+              <p style={{ ...vazio, marginTop: -6, fontSize: 13 }}>Marque só a cor que vai enviar agora</p>
+              {capasPorCor.map(c => {
+                const on = !coresFora.includes(c.cor)
+                const fundo = CORES_CAPA.find(x => x.nome === c.cor)?.fundo || '#555'
+                return (
+                  <div key={c.cor} style={{ marginTop: 12, border: '1px solid #283242', borderRadius: 14, overflow: 'hidden', opacity: on ? 1 : 0.55 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px', background: '#151c27', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={on} onChange={() => setCoresFora(f => (on ? [...f, c.cor] : f.filter(x => x !== c.cor)))} style={check} />
+                      <span style={{ width: 22, height: 22, borderRadius: '50%', background: fundo, border: '2px solid #333' }} />
+                      <b style={{ flex: 1, fontSize: 18 }}>{c.cor}</b>
+                    </label>
+                    {c.itens.map(i => (
+                      <div key={i.ids[0]} style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 14px', borderTop: '1px solid #1d2430', fontSize: 16 }}>
+                        <span>{i.modelo}</span><b style={{ color: '#ff8a3d' }}>{i.qtd}</b>
+                      </div>
+                    ))}
+                  </div>
+                )
+              })}
               {lembreteEspeciais}
               <button type="button" onClick={enviarCapas} style={{ ...btnLaranja, background: '#168b50', marginTop: 14 }}>📲 Enviar pelo WhatsApp</button>
               <button type="button" onClick={apagarCapas} disabled={salvando} style={{ ...btnCinza, ...btnApagar }}>Apagar pedido</button>
@@ -733,6 +758,7 @@ const btnMaisMenos: React.CSSProperties = { width: 36, height: 28, borderRadius:
 const btnLaranja: React.CSSProperties = { width: '100%', marginTop: 12, height: 52, border: 'none', borderRadius: 14, background: '#ff6600', color: '#fff', fontSize: 17, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit' }
 const btnCinza: React.CSSProperties = { width: '100%', height: 52, borderRadius: 14, border: '1px solid #303744', background: '#18202c', color: '#fff', fontSize: 16, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit' }
 const btnApagar: React.CSSProperties = { marginTop: 10, background: '#2a1517', borderColor: '#5c2a2e', color: '#ff9a9a' }
+const barraFixa: React.CSSProperties = { position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 5, padding: '10px 14px calc(14px + env(safe-area-inset-bottom))', background: 'linear-gradient(transparent, #0a0a0a 30%)' }
 const painel: React.CSSProperties = { background: '#111722', border: '1px solid #283242', borderRadius: 18, padding: 16 }
 const tituloLista: React.CSSProperties = { textAlign: 'center', fontWeight: 800, fontSize: 19, margin: '16px 0 12px' }
 const vazio: React.CSSProperties = { color: '#888', textAlign: 'center' }
